@@ -1,0 +1,61 @@
+import { useEffect, useState } from 'react';
+import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { loadProfile, saveProfile } from '@/lib/genie';
+import type { Profile } from '@/lib/types';
+import AuthScreen from '@/screens/AuthScreen';
+import OnboardingFlow, { OnboardingSummary } from '@/screens/OnboardingFlow';
+import ChatScreen from '@/screens/ChatScreen';
+
+function AppInner() {
+  const { user, loading, signOut } = useAuth();
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [showSummary, setShowSummary] = useState(false);
+
+  useEffect(() => {
+    if (!user) { setProfile(null); setProfileLoaded(false); setShowSummary(false); return; }
+    loadProfile().then((p) => {
+      setProfile(p);
+      setProfileLoaded(true);
+      if (!p?.address) setShowSummary(false);
+    });
+  }, [user]);
+
+  if (loading || (user && !profileLoaded)) {
+    return (
+      <div className="min-h-screen bg-stone-50 flex items-center justify-center">
+        <div className="w-8 h-8 border-4 border-orange-200 border-t-orange-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!user) return <AuthScreen />;
+
+  const needsOnboarding = !profile?.address;
+
+  if (needsOnboarding && !showSummary) {
+    return (
+      <OnboardingFlow
+        onComplete={async (p) => {
+          await saveProfile(p, true);
+          setProfile(p);
+          setShowSummary(true);
+        }}
+      />
+    );
+  }
+
+  if (showSummary && profile) {
+    return <OnboardingSummary profile={profile} onContinue={() => setShowSummary(false)} />;
+  }
+
+  return <ChatScreen profile={profile} onProfileUpdated={setProfile} />;
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AppInner />
+    </AuthProvider>
+  );
+}
