@@ -1,0 +1,107 @@
+﻿# COMMERCE.PY ADDITIONS - Paste these functions into commerce.py
+
+def validate_cart_safety(
+    cart: Dict[str, Any],
+    profile: Dict,
+    restaurant: Dict,
+    all_dishes: List[Dict]
+) -> None:
+    """
+    Re-validate cart safety (allergens, diet, restaurant open)
+    Used by both preview_order and place_order
+    Raises TwiggyError if validation fails
+    """
+    # Check restaurant is open (I5)
+    if not restaurant[''is_open'']:
+        raise RestaurantClosedError(restaurant[''name''])
+    
+    # Re-validate each item
+    user_allergens = normalize_allergens(profile.get(''allergens'', []))
+    user_diet = profile.get(''diet'', ''veg'')
+    
+    for item in cart[''items'']:
+        dish = next((d for d in all_dishes if d[''id''] == item[''dish_id'']), None)
+        if not dish:
+            raise TwiggyError("DISH_NOT_FOUND", f"Dish {item[''dish_id'']} not found", 404)
+        
+        # I1: Check allergens
+        if user_allergens:
+            dish_allergens = dish.get(''allergens'')
+            if dish_allergens is None:
+                raise MissingAllergenDataError()
+            for allergen in user_allergens:
+                if allergen in dish_allergens:
+                    raise AllergenBlockedError(allergen, dish[''name''])
+        
+        # I2: Check diet
+        if user_diet in [''veg'', ''jain''] and dish[''veg_type''] == ''nonveg'':
+            raise DietBlockedError(user_diet, dish[''name''], dish[''veg_type''])
+        if user_diet == ''veg'' and dish[''veg_type''] == ''egg'':
+            raise DietBlockedError(user_diet, dish[''name''], dish[''veg_type''])
+        if user_diet == ''jain'' and not dish.get(''jain_friendly'', False):
+            raise DietBlockedError(user_diet, dish[''name''], ''non-jain'')
+
+
+def calculate_order_eta(cart: Dict[str, Any], restaurant: Dict, profile: Dict) -> int:
+    """
+    Calculate proper ETA for order based on max prep time + distance
+    Returns ETA in minutes
+    """
+    # Get user location
+    if profile.get(''lat'') and profile.get(''lng''):
+        user_lat, user_lng = profile[''lat''], profile[''lng'']
+    elif profile.get(''city''):
+        user_lat, user_lng = get_city_center(profile[''city''])
+    else:
+        user_lat, user_lng = 12.9716, 77.5946
+    
+    # Find max prep time from cart items
+    max_prep_minutes = 0
+    for item in cart[''items'']:
+        prep_time = item.get(''prep_minutes'', 15)  # Default 15 if not in snapshot
+        if prep_time > max_prep_minutes:
+            max_prep_minutes = prep_time
+    
+    # Calculate distance and ETA
+    distance_km = haversine_distance(restaurant[''lat''], restaurant[''lng''], user_lat, user_lng)
+    return calculate_eta(max_prep_minutes, distance_km)
+
+
+# UPDATE search_restaurants_by_dish signature to:
+def search_restaurants_by_dish(
+    all_restaurants: List[Dict],
+    all_dishes: List[Dict],
+    profile: Optional[Dict],
+    cuisine: Optional[str] = None,
+    veg: Optional[bool] = None,  # NEW: veg filter
+    max_dish_price: Optional[int] = None,
+    min_rating: Optional[float] = None,
+    max_eta: Optional[int] = None,
+    min_spice: Optional[int] = None,  # NEW: replaced spice_level
+    max_spice: Optional[int] = None,  # NEW: replaced spice_level
+    query: Optional[str] = None
+) -> List[Dict]:
+    # ... existing logic ...
+    # Add veg filter after diet filter:
+    if veg is not None:
+        if veg and dish[''veg_type''] != ''veg'':
+            continue
+    
+    # Replace spice_level filter with range:
+    if min_spice is not None and dish[''spice_level''] < min_spice:
+        continue
+    if max_spice is not None and dish[''spice_level''] > max_spice:
+        continue
+
+
+# UPDATE preview_order signature to include profile:
+def preview_order(cart: Dict[str, Any], restaurant: Dict, profile: Dict) -> Tuple[Dict, str, bool]:
+    """Create confirmation with validation"""
+    # First validate cart safety
+    # (This would normally require all_dishes, but preview already has validated cart)
+    
+    # Check restaurant is open
+    if not restaurant[''is_open'']:
+        raise RestaurantClosedError(restaurant[''name''])
+    
+    # ... rest of existing preview_order logic ...

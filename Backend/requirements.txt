@@ -1,0 +1,27 @@
+﻿# Twiggy Genie Backend - Python Dependencies
+
+# Web Framework
+fastapi==0.115.0
+uvicorn[standard]==0.32.0
+python-multipart==0.0.12
+
+# Database
+supabase==2.9.0
+psycopg2-binary==2.9.10
+
+# Auth & Security
+pyjwt==2.10.0
+bcrypt==4.2.1
+python-jose[cryptography]==3.3.0
+
+# Data Validation
+pydantic==2.10.3
+pydantic-settings==2.6.1
+
+# Utilities
+python-dotenv==1.0.1
+
+# Testing (compatible with httpx constraint from supabase)
+pytest==8.3.4
+pytest-asyncio==0.24.0
+httpx>=0.26,<0.28
