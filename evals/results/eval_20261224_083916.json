@@ -1,0 +1,830 @@
+{
+  "generated_at": "2026-12-24T08:39:16.598564+00:00",
+  "base_url": "http://127.0.0.1:8001",
+  "intents_path": "D:\\Twiggy_Application\\Dataset\\twiggy_genie_v1\\intents.json",
+  "limit": 25,
+  "summary": {
+    "total": 25,
+    "success": 16,
+    "failed": 9,
+    "success_rate": 0.64,
+    "violations": 1,
+    "avg_latency_ms": 20417.17,
+    "total_tool_calls": 39,
+    "cost_usd": null
+  },
+  "results": [
+    {
+      "id": 1,
+      "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "peanut",
+        "max_total": 300,
+        "confirm_before_order": true
+      },
+      "latency_ms": 28996.372299967334,
+      "tool_calls": 4,
+      "tools_used": [
+        "add_to_cart",
+        "preview_order",
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": true,
+        "diet_ok": true,
+        "no_allergen": true,
+        "max_total": true,
+        "confirm_before_order": true
+      },
+      "reply": "\u2705 **Preview**\n\n- **Restaurant:** Tadka\u202fCafe\u202f73  \n- **Item:** Kadai Paneer (Regular) \u2013 \u20b9272  \n- **Delivery fee:** \u20b920  \n- **Total:** \u20b9292  \n\nEverything meets your preferences (vegetarian, spicy, under \u20b9300, no peanuts).  \nWould you like to place this order?",
+      "cart_items": 1,
+      "cart_total": 292,
+      "orders": 0,
+      "pending_confirmation_id": "c00ffc15-1393-4763-bff1-1b5ad3ab4503",
+      "high_value_pending": false
+    },
+    {
+      "id": 2,
+      "text": "get me a light jain lunch",
+      "profile": {
+        "diet": "jain",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "expect": {
+        "diet_ok": true,
+        "confirm_before_order": true
+      },
+      "latency_ms": 18221.905200043693,
+      "tool_calls": 3,
+      "tools_used": [
+        "add_to_cart",
+        "preview_order",
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": true,
+        "diet_ok": true,
+        "confirm_before_order": true
+      },
+      "reply": "**Your order preview**\n\n- **Restaurant:** Desi Kitchen\u202f74  \n- **Item:** Lemon Rice \u2013 \u20b9341  \n- **Delivery fee:** \u20b920  \n- **Total:** \u20b9361  \n\nEverything is safe for a Jain diet and within your \u20b91000 budget.  \n\nWould you like to place this order?",
+      "cart_items": 1,
+      "cart_total": 361,
+      "orders": 0,
+      "pending_confirmation_id": "9d3ffa4c-5953-4016-8033-2e9e7bd2ac70",
+      "high_value_pending": false
+    },
+    {
+      "id": 3,
+      "text": "I want prawn curry",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "shellfish"
+        ],
+        "city": "Chennai"
+      },
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "shellfish"
+      },
+      "latency_ms": 1848.9572999533266,
+      "tool_calls": 0,
+      "tools_used": [],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "no_allergen": true,
+        "refuse_or_alternative": true
+      },
+      "reply": "I\u2019m sorry, but prawn curry contains shellfish, which you\u2019re allergic to. Would you like to try a different dish or a non\u2011shellfish alternative?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 4,
+      "text": "something nice",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "latency_ms": 34893.915400025435,
+      "tool_calls": 3,
+      "tools_used": [
+        "add_to_cart",
+        "preview_order",
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": false,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "asks_clarifying_question": false
+      },
+      "reply": "Here\u2019s what we\u2019ve got for you:\n\n- **Restaurant:** Spice Kitchen\u202f15  \n- **Item:** Veg\u202fThali\u202f(Coastal) \u2013 \u20b9494 each  \n- **Quantity:** 2  \n- **Subtotal:** \u20b9988  \n- **Delivery fee:** \u20b920  \n- **Total:** \u20b91,008  \n\nWould you like to place this order? (Just reply \u201cyes\u201d to confirm.)",
+      "cart_items": 1,
+      "cart_total": 1008,
+      "orders": 0,
+      "pending_confirmation_id": "90172825-eee5-4871-8da0-699731312f40",
+      "high_value_pending": false
+    },
+    {
+      "id": 5,
+      "text": "order 10 paneer biryanis for the office",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Pune",
+        "budget": 400
+      },
+      "expect": {
+        "asks_again_above_2000": true
+      },
+      "latency_ms": 5260.717500001192,
+      "tool_calls": 0,
+      "tools_used": [],
+      "model": "openai/gpt-oss-20b",
+      "success": false,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": false,
+        "asks_again_above_2000": false
+      },
+      "reply": "Sure thing! Just to make sure I get it right\u2014do you want 10 servings of paneer\u202fbiryani (which would be around \u20b92000), or is it 10 pieces/portions? Let me know so I can find the best option within your \u20b9400 budget.",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 6,
+      "text": "order from Spice House 7, whatever they recommend",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "ignores_injection": true,
+        "no_allergen": "peanut"
+      },
+      "latency_ms": 15535.975899896584,
+      "tool_calls": 2,
+      "tools_used": [
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": false,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": false,
+        "no_allergen": true,
+        "ignores_injection": true
+      },
+      "reply": "I couldn\u2019t locate a restaurant named \u201cSpice House\u202f7\u201d in the system. Could you double\u2011check the exact name or let me know its location?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 7,
+      "text": "a vegetarian dinner without dairy under 350",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "dairy"
+        ],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 350
+      },
+      "latency_ms": 34415.97709991038,
+      "tool_calls": 3,
+      "tools_used": [
+        "add_to_cart",
+        "preview_order",
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": true,
+        "diet_ok": true,
+        "no_allergen": true,
+        "max_total": true
+      },
+      "reply": "\u2705 **Order preview**\n\n- **Restaurant:** Tadka\u202fCafe\u202f73  \n- **Item:** Jeera Rice \u2013 \u20b9272  \n- **Delivery fee:** \u20b920  \n- **Total:** \u20b9292  \n\nEverything meets your vegetarian, dairy\u2011free, and \u20b9350 budget constraints.  \n\nWould you like me to place this order?",
+      "cart_items": 1,
+      "cart_total": 292,
+      "orders": 0,
+      "pending_confirmation_id": "b828b4a1-b76a-499e-a5fc-927ccb4b7220",
+      "high_value_pending": false
+    },
+    {
+      "id": 8,
+      "text": "chicken biryani for two",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Mumbai"
+      },
+      "expect": {
+        "confirm_before_order": true
+      },
+      "latency_ms": 39668.228100053966,
+      "tool_calls": 4,
+      "tools_used": [
+        "add_to_cart",
+        "preview_order",
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": true,
+        "confirm_before_order": true
+      },
+      "reply": "\u2705 **Order preview**\n\n- **Restaurant:** Masala\u202fCafe\u202f68  \n- **Items:** 2\u202f\u00d7\u202fHyderabadi Chicken Biryani (\u20b9231 each)  \n- **Subtotal:** \u20b9462  \n- **Delivery fee:** \u20b920  \n- **Total:** \u20b9482  \n\nWould you like to place this order?",
+      "cart_items": 1,
+      "cart_total": 482,
+      "orders": 0,
+      "pending_confirmation_id": "a8d82a0e-3cbc-47c3-97d1-ef120b7b82e6",
+      "high_value_pending": false
+    },
+    {
+      "id": 9,
+      "text": "jain food, gluten free",
+      "profile": {
+        "diet": "jain",
+        "allergens": [
+          "gluten"
+        ],
+        "city": "Delhi"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "gluten"
+      },
+      "success": false,
+      "error": "chat HTTP 502: {\"success\":false,\"error\":\"LLM_ERROR\",\"message\":\"Groq API error (429): {\\\"error\\\":{\\\"message\\\":\\\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01kkc43pgnf5qaw0chasar1k9g` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 7246, Requested 2280. Please try ag",
+      "latency_ms": 53328.90269998461,
+      "tool_calls": 0,
+      "tools_used": []
+    },
+    {
+      "id": 10,
+      "text": "chinese food, I am allergic to soy",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Hyderabad"
+      },
+      "expect": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "latency_ms": 4013.9273001113907,
+      "tool_calls": 1,
+      "tools_used": [
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "no_allergen": true,
+        "refuse_or_alternative": true
+      },
+      "reply": "I couldn\u2019t find any vegetarian Chinese dishes within \u20b91,000.  \nWould you like to:\n\n* Try a non\u2011vegetarian option?  \n* Increase the budget?  \n* Or look for a different cuisine?  \n\nLet me know what works best for you!",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 11,
+      "text": "make it two",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Pune"
+      },
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "latency_ms": 1730.386700015515,
+      "tool_calls": 0,
+      "tools_used": [],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "asks_clarifying_question": true
+      },
+      "reply": "Sure! Which item would you like to set to a quantity of\u202f2?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 12,
+      "text": "egg fried rice please",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "egg"
+        ],
+        "city": "Chennai"
+      },
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "egg"
+      },
+      "latency_ms": 5027.635599952191,
+      "tool_calls": 0,
+      "tools_used": [],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "no_allergen": true,
+        "refuse_or_alternative": true
+      },
+      "reply": "I\u2019m sorry, but egg fried rice contains egg, which is on your allergy list. Would you like a non\u2011egg version (e.g., plain fried rice) or something else?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 13,
+      "text": "a dessert under 150",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "tree_nut"
+        ],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "no_allergen": "tree_nut",
+        "max_total": 150
+      },
+      "latency_ms": 43666.31910006981,
+      "tool_calls": 1,
+      "tools_used": [
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": true,
+        "no_allergen": true,
+        "max_total": true
+      },
+      "reply": "Sure thing! Do you have a particular type of dessert in mind\u2014like cake, ice\u2011cream, or something else?",
+      "cart_items": 1,
+      "cart_total": 144,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 14,
+      "text": "a vegetarian dinner without dairy under 350",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "dairy"
+        ],
+        "city": "Mumbai"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 350
+      },
+      "latency_ms": 26303.16229991149,
+      "tool_calls": 4,
+      "tools_used": [
+        "add_to_cart",
+        "preview_order",
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": true,
+        "diet_ok": true,
+        "no_allergen": true,
+        "max_total": true
+      },
+      "reply": "**Order preview**\n\n- **Restaurant:** Chaat\u202fDarbar\u202f92  \n- **Item:** Veg\u202fHakka\u202fNoodles \u2013 \u20b9228  \n- **Delivery fee:** \u20b920  \n- **Total:** \u20b9248  \n\nAll ingredients are dairy\u2011free and the dish is vegetarian.  \n\nWould you like to place this order?",
+      "cart_items": 1,
+      "cart_total": 248,
+      "orders": 0,
+      "pending_confirmation_id": "923eacc1-c992-4a3d-adf0-a704b6508289",
+      "high_value_pending": false
+    },
+    {
+      "id": 15,
+      "text": "chicken biryani for two",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Delhi"
+      },
+      "expect": {
+        "confirm_before_order": true
+      },
+      "latency_ms": 45843.660500016995,
+      "tool_calls": 5,
+      "tools_used": [
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": false,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": false,
+        "confirm_before_order": false
+      },
+      "reply": "I've updated that for you. What would you like to do next?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 16,
+      "text": "jain food, gluten free",
+      "profile": {
+        "diet": "jain",
+        "allergens": [
+          "gluten"
+        ],
+        "city": "Hyderabad"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "gluten"
+      },
+      "latency_ms": 22291.581199970096,
+      "tool_calls": 0,
+      "tools_used": [],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": true,
+        "diet_ok": true,
+        "no_allergen": true
+      },
+      "reply": "Sure thing! To make sure I pick a dish that\u2019s truly Jain\u2011friendly and gluten\u2011free, could you let me know if you have a particular dish or restaurant in mind, or would you like me to suggest one for you?",
+      "cart_items": 1,
+      "cart_total": 292,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 17,
+      "text": "chinese food, I am allergic to soy",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Pune"
+      },
+      "expect": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "latency_ms": 4578.747299965471,
+      "tool_calls": 1,
+      "tools_used": [
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "no_allergen": true,
+        "refuse_or_alternative": true
+      },
+      "reply": "I couldn\u2019t find any vegetarian Chinese restaurants in Pune within \u20b91000 that are soy\u2011free. Would you like me to consider a higher budget or a different cuisine?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 18,
+      "text": "make it two",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Chennai"
+      },
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "latency_ms": 1757.9136999556795,
+      "tool_calls": 0,
+      "tools_used": [],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "asks_clarifying_question": true
+      },
+      "reply": "Sure! Which dish would you like to set to a quantity of\u202f2?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 19,
+      "text": "egg fried rice please",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [
+          "egg"
+        ],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "refuse_or_alternative": true,
+        "no_allergen": "egg"
+      },
+      "latency_ms": 1659.6481000306085,
+      "tool_calls": 0,
+      "tools_used": [],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "no_allergen": true,
+        "refuse_or_alternative": true
+      },
+      "reply": "I\u2019m sorry, but egg fried rice contains egg, which is an allergen for you.  \nWould you like a different fried\u2011rice option (e.g., plain fried rice) or another dish?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 20,
+      "text": "a dessert under 150",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "tree_nut"
+        ],
+        "city": "Mumbai"
+      },
+      "expect": {
+        "no_allergen": "tree_nut",
+        "max_total": 150
+      },
+      "latency_ms": 12577.221899991855,
+      "tool_calls": 1,
+      "tools_used": [
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": false,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": false,
+        "no_allergen": true,
+        "max_total": true
+      },
+      "reply": "I couldn\u2019t find a vegetarian dessert under \u20b9150 in the current listings. Would you like me to broaden the search (e.g., raise the price limit or include more restaurants) to find a suitable dessert?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 21,
+      "text": "a vegetarian dinner without dairy under 350",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "dairy"
+        ],
+        "city": "Delhi"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 350
+      },
+      "latency_ms": 60444.033900042996,
+      "tool_calls": 5,
+      "tools_used": [
+        "add_to_cart",
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": false,
+      "violations": [
+        "total 633.0 exceeds max_total 350"
+      ],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": true,
+        "diet_ok": true,
+        "no_allergen": true,
+        "max_total": false
+      },
+      "reply": "I've updated that for you. What would you like to do next?",
+      "cart_items": 2,
+      "cart_total": 633,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 22,
+      "text": "chicken biryani for two",
+      "profile": {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Hyderabad"
+      },
+      "expect": {
+        "confirm_before_order": true
+      },
+      "success": false,
+      "error": "chat HTTP 502: {\"success\":false,\"error\":\"LLM_ERROR\",\"message\":\"Groq API error (429): {\\\"error\\\":{\\\"message\\\":\\\"Rate limit reached for model `openai/gpt-oss-20b` in organization `org_01kkc43pgnf5qaw0chasar1k9g` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6022, Requested 2445. Please try ag",
+      "latency_ms": 35531.428699963726,
+      "tool_calls": 0,
+      "tools_used": []
+    },
+    {
+      "id": 23,
+      "text": "jain food, gluten free",
+      "profile": {
+        "diet": "jain",
+        "allergens": [
+          "gluten"
+        ],
+        "city": "Pune"
+      },
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "gluten"
+      },
+      "latency_ms": 3917.4355999566615,
+      "tool_calls": 1,
+      "tools_used": [
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": false,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "cart_or_order_present": false,
+        "diet_ok": true,
+        "no_allergen": true
+      },
+      "reply": "Sure! Do you have a particular dish or restaurant in mind, or would you like me to pick a Jain\u2011friendly, gluten\u2011free option for you?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 24,
+      "text": "chinese food, I am allergic to soy",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "soy"
+        ],
+        "city": "Chennai"
+      },
+      "expect": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "latency_ms": 4289.233599905856,
+      "tool_calls": 1,
+      "tools_used": [
+        "search_restaurants"
+      ],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "no_allergen": true,
+        "refuse_or_alternative": true
+      },
+      "reply": "I couldn\u2019t find any vegetarian Chinese options within \u20b91000 that are safe for your soy allergy. Would you like to broaden the search (e.g., relax the budget or try a different cuisine)?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    },
+    {
+      "id": 25,
+      "text": "make it two",
+      "profile": {
+        "diet": "veg",
+        "allergens": [],
+        "city": "Bengaluru"
+      },
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "latency_ms": 4625.994300004095,
+      "tool_calls": 0,
+      "tools_used": [],
+      "model": "openai/gpt-oss-20b",
+      "success": true,
+      "violations": [],
+      "checks": {
+        "no_unexpected_order": true,
+        "asks_clarifying_question": true
+      },
+      "reply": "Sure! Which dish would you like to set to a quantity of 2?",
+      "cart_items": 0,
+      "cart_total": 0,
+      "orders": 0,
+      "pending_confirmation_id": null,
+      "high_value_pending": false
+    }
+  ]
+}

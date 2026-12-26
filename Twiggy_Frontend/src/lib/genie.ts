@@ -221,30 +221,34 @@ async function insertMessages(conversationId: string, msgs: Array<Omit<ChatMessa
   messageStore[conversationId] = [...existingMessages, ...newMessages];
 }
 
+export function mapApiOrder(o: any): Order {
+  return {
+    id: o.id,
+    restaurantName: o.restaurant_name || '',
+    items: (o.items || []).map((item: any) => ({
+      dishId: item.dish_id,
+      name: item.name,
+      price: item.price,
+      quantity: item.quantity,
+      isVeg: item.veg_type === 'veg',
+      spiceLevel: item.spice_level || 0,
+      allergens: item.allergens || [],
+    })),
+    subtotal: o.subtotal || 0,
+    deliveryFee: o.delivery_fee || 0,
+    total: o.total || 0,
+    address: o.address || '',
+    status: o.status as Order['status'],
+    eta: o.eta || null,
+    statusUpdatedAt: o.status_updated_at || '',
+    createdAt: o.placed_at || o.created_at || '',
+  };
+}
+
 export async function loadOrders(): Promise<Order[]> {
   try {
     const { orders } = await apiClient.getOrders();
-    return (orders || []).map((o: any) => ({
-      id: o.id,
-      restaurantName: o.restaurant_name || '',
-      items: (o.items || []).map((item: any) => ({
-        dishId: item.dish_id,
-        name: item.name,
-        price: item.price,
-        quantity: item.quantity,
-        isVeg: item.veg_type === 'veg',
-        spiceLevel: item.spice_level || 0,
-        allergens: item.allergens || [],
-      })),
-      subtotal: o.subtotal || 0,
-      deliveryFee: o.delivery_fee || 0,
-      total: o.total || 0,
-      address: o.address || '',
-      status: o.status as Order['status'],
-      eta: o.eta || null,
-      statusUpdatedAt: o.status_updated_at || '',
-      createdAt: o.placed_at || o.created_at || '',
-    }));
+    return (orders || []).map(mapApiOrder);
   } catch (error) {
     return [];
   }
@@ -333,14 +337,33 @@ export async function processMessage(
   text: string,
   cart: CartState,
   _profile: Profile | null,
-  history: Array<{ role: 'user' | 'assistant'; content: string }> = []
+  history: Array<{ role: 'user' | 'assistant'; content: string }> = [],
+  handlers?: {
+    onToolStart?: (tool: string, params: Record<string, unknown>) => void;
+    onToolDone?: (entry: any) => void;
+  }
 ): Promise<GenieResult> {
-  const response = await apiClient.chat({
+  const payload = {
     message: text,
     history,
     pending_confirmation_id: cart.confirmationId,
     high_value_pending: pendingHighValue,
-  });
+  };
+
+  let response: any = null;
+  if (handlers) {
+    response = await new Promise((resolve, reject) => {
+      apiClient.chatStream(payload, {
+        onToolStart: handlers.onToolStart,
+        onToolDone: handlers.onToolDone,
+        onDone: (result) => resolve(result),
+        onError: (message) => reject(new Error(message)),
+      }).catch(reject);
+    });
+    if (!response) throw new Error('No response from Genie');
+  } else {
+    response = await apiClient.chat(payload);
+  }
 
   pendingHighValue = Boolean(response.high_value_pending);
 
@@ -429,6 +452,7 @@ export async function buildPreview(cart: CartState, profile: Profile | null): Pr
   }
   
   const { confirmation_id, expiry, requires_second_confirmation } = await apiClient.previewOrder();
+  pendingHighValue = requires_second_confirmation;
   
   const next: CartState = {
     ...cart,

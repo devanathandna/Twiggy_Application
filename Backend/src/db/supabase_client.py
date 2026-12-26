@@ -216,6 +216,24 @@ class SupabaseDB:
         
         return len(result.data)
 
+    # ============= Group Order Operations =============
+
+    def create_group_order(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        result = supabase.table("group_orders").insert(data).execute()
+        return result.data[0]
+
+    def get_group_order_by_token(self, share_token: str) -> Optional[Dict[str, Any]]:
+        result = supabase.table("group_orders").select("*").eq("share_token", share_token).maybe_single().execute()
+        return result.data if result else None
+
+    def get_group_orders_by_host(self, user_id: str) -> List[Dict[str, Any]]:
+        result = supabase.table("group_orders").select("*").eq("host_user_id", user_id).order("created_at", desc=True).execute()
+        return result.data
+
+    def update_group_order(self, group_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
+        result = supabase.table("group_orders").update(updates).eq("id", group_id).execute()
+        return result.data[0] if result.data else {}
+
 db = SupabaseDB()
 
 # RLS NOTES:

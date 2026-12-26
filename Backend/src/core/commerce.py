@@ -43,6 +43,43 @@ def compute_cart_hash(cart: Dict[str, Any]) -> str:
     return hashlib.sha256(cart_data.encode()).hexdigest()[:16]
 
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _parse_open_hours(open_hours: Any) -> Optional[Tuple[int, int]]:
+    """Parse 'HH:MM-HH:MM' window into (start_min, end_min). Overnight windows supported."""
+    if not open_hours or not isinstance(open_hours, str):
+        return None
+    try:
+        start_s, end_s = open_hours.strip().split("-")
+        sh, sm = start_s.strip().split(":")
+        eh, em = end_s.strip().split(":")
+        return int(sh) * 60 + int(sm), int(eh) * 60 + int(em)
+    except Exception:
+        return None
+
+
+def restaurant_is_open_now(restaurant: Dict[str, Any]) -> bool:
+    """I5: is_open flag AND current IST time inside the open_hours window."""
+    if not restaurant.get('is_open', True):
+        return False
+    window = _parse_open_hours(restaurant.get('open_hours'))
+    if window is None:
+        return True
+    start_min, end_min = window
+    now_ist = datetime.now(IST)
+    now_min = now_ist.hour * 60 + now_ist.minute
+    if start_min <= end_min:
+        return start_min <= now_min <= end_min
+    return now_min >= start_min or now_min <= end_min
+
+
+def requires_budget_confirmation(cart: Dict[str, Any], profile: Optional[Dict]) -> bool:
+    """True when cart total exceeds the user's profile default budget."""
+    budget = profile.get('budget') if profile else None
+    return bool(budget and (cart.get('total') or 0) > budget)
+
+
 # ============= NEW: Cart Safety Validation =============
 
 def validate_cart_safety(
@@ -55,7 +92,7 @@ def validate_cart_safety(
     Re-validate cart safety (allergens, diet, restaurant open)
     Used by both preview_order and place_order
     """
-    if not restaurant.get('is_open', True):
+    if not restaurant_is_open_now(restaurant):
         raise RestaurantClosedError(restaurant['name'])
     
     user_allergens = normalize_allergens(profile.get('allergens', []))
@@ -199,6 +236,7 @@ def search_restaurants_by_dish(
         if r_id not in restaurant_map:
             restaurant_map[r_id] = {
                 **item['restaurant'],
+                'is_open': restaurant_is_open_now(item['restaurant']),
                 'eta_minutes': item['eta_minutes'],
                 'matching_dishes': []
             }
@@ -275,7 +313,7 @@ def add_to_cart(
         raise InvalidQuantityError(MAX_QUANTITY_PER_ITEM)
     
     # Check restaurant open (I5)
-    if not restaurant.get('is_open', True):
+    if not restaurant_is_open_now(restaurant):
         raise RestaurantClosedError(restaurant['name'])
     
     user_allergens = normalize_allergens(profile.get('allergens', [])) if profile else []
@@ -349,8 +387,29 @@ def add_to_cart(
     cart['subtotal'] = sum(item['price'] * item['quantity'] for item in cart.get('items', []))
     cart['delivery_fee'] = DELIVERY_FEE if cart.get('items') else 0
     cart['total'] = cart['subtotal'] + cart['delivery_fee']
-    
+
+    # Budget guardrail: profile default budget is a visible warning for ALL clients (REST/MCP/Genie)
+    warnings = [w for w in (cart.get('warnings') or []) if isinstance(w, dict) and w.get('type') != 'budget']
+    budget = profile.get('budget') if profile else None
+    if budget and cart['total'] > budget:
+        warnings.append({
+            'type': 'budget',
+            'message': f"Cart total ₹{cart['total']} exceeds your default budget of ₹{budget}",
+        })
+    cart['warnings'] = warnings
+
     return cart
+
+
+def budget_status(cart: Dict[str, Any], profile: Optional[Dict]) -> Dict[str, Any]:
+    """Explicit budget guardrail status for preview/order responses."""
+    budget = profile.get('budget') if profile else None
+    total = int(cart.get('total') or 0)
+    return {
+        'profile_budget': budget,
+        'cart_total': total,
+        'exceeds_profile_budget': bool(budget and total > budget),
+    }
 
 
 def clear_cart(cart: Dict[str, Any]) -> Dict[str, Any]:
@@ -370,7 +429,7 @@ def preview_order(cart: Dict[str, Any], restaurant: Dict, profile: Dict) -> Tupl
     if not cart.get('items'):
         raise CartEmptyError()
     
-    if not restaurant.get('is_open', True):
+    if not restaurant_is_open_now(restaurant):
         raise RestaurantClosedError(restaurant['name'])
     
     confirmation_id = str(uuid.uuid4())
@@ -409,7 +468,8 @@ def validate_order_before_place(
     restaurant: Dict,
     profile: Dict,
     high_value_confirmed: bool,
-    all_dishes: List[Dict]
+    all_dishes: List[Dict],
+    budget_confirmed: bool = False
 ) -> None:
     """Validate order before claiming confirmation"""
     # Check confirmation not expired
@@ -435,6 +495,10 @@ def validate_order_before_place(
     if cart['total'] > HIGH_VALUE_ORDER_THRESHOLD:
         if not high_value_confirmed:
             raise HighValueConfirmationRequiredError(cart['total'])
+
+    # Check profile budget flag
+    if requires_budget_confirmation(cart, profile) and not budget_confirmed:
+        raise BudgetConfirmationRequiredError(cart['total'], profile.get('budget'))
 
 
 def track_order(order: Dict) -> Dict:

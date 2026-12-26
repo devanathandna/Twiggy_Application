@@ -39,6 +39,26 @@ TOOLS: List[Dict[str, Any]] = [
             },
             "additionalProperties": False,
         },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "restaurants": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string"},
+                            "name": {"type": "string"},
+                            "cuisine": {"type": "string"},
+                            "rating": {"type": "number"},
+                            "eta_minutes": {"type": "integer"},
+                            "is_open": {"type": "boolean"},
+                            "matching_dishes": {"type": "array"},
+                        },
+                    },
+                }
+            },
+        },
     },
     {
         "name": "get_menu",
@@ -50,6 +70,14 @@ TOOLS: List[Dict[str, Any]] = [
             },
             "required": ["restaurant_id"],
             "additionalProperties": False,
+        },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "restaurant": {"type": "object"},
+                "dishes": {"type": "array"},
+                "warnings": {"type": "array"},
+            },
         },
     },
     {
@@ -66,6 +94,13 @@ TOOLS: List[Dict[str, Any]] = [
             "required": ["dish_id", "quantity"],
             "additionalProperties": False,
         },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "success": {"type": "boolean"},
+                "cart": {"type": "object"},
+            },
+        },
     },
     {
         "name": "view_cart",
@@ -74,6 +109,13 @@ TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {},
             "additionalProperties": False,
+        },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "cart": {"type": "object"},
+                "warnings": {"type": "array"},
+            },
         },
     },
     {
@@ -84,18 +126,38 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {},
             "additionalProperties": False,
         },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "confirmation_id": {"type": "string"},
+                "expiry": {"type": "string"},
+                "requires_second_confirmation": {"type": "boolean"},
+                "requires_budget_confirmation": {"type": "boolean"},
+                "budget": {"type": "object"},
+                "cart": {"type": "object"},
+            },
+        },
     },
     {
         "name": "place_order",
-        "description": "Place an order using a valid confirmation_id. Orders above INR 2000 require high_value_confirmed=true.",
+        "description": "Place an order using a valid confirmation_id. Orders above INR 2000 require high_value_confirmed=true; orders above the user's default budget require budget_confirmed=true.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "confirmation_id": {"type": "string", "description": "UUID confirmation id from preview_order"},
                 "high_value_confirmed": {"type": "boolean", "default": False},
+                "budget_confirmed": {"type": "boolean", "default": False, "description": "Set true to confirm a total above the user's default budget"},
             },
             "required": ["confirmation_id"],
             "additionalProperties": False,
+        },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "success": {"type": "boolean"},
+                "order_id": {"type": "string"},
+                "order": {"type": "object"},
+            },
         },
     },
     {
@@ -109,6 +171,12 @@ TOOLS: List[Dict[str, Any]] = [
             "required": ["order_id"],
             "additionalProperties": False,
         },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "order": {"type": "object"},
+            },
+        },
     },
     {
         "name": "cancel_order",
@@ -120,6 +188,12 @@ TOOLS: List[Dict[str, Any]] = [
             },
             "required": ["order_id"],
             "additionalProperties": False,
+        },
+        "outputSchema": {
+            "type": "object",
+            "properties": {
+                "order": {"type": "object"},
+            },
         },
     },
 ]
@@ -224,12 +298,15 @@ def _execute_tool(name: str, args: Dict[str, Any], user_id: str, db: Any) -> Dic
             "confirmation_id": confirmation_id,
             "expiry": confirmation_data["expiry"],
             "requires_second_confirmation": requires_second,
+            "requires_budget_confirmation": commerce.requires_budget_confirmation(cart, profile or {}),
+            "budget": commerce.budget_status(cart, profile or {}),
             "cart": cart,
         }
 
     if name == "place_order":
         confirmation_id = args.get("confirmation_id")
         high_value_confirmed = bool(args.get("high_value_confirmed", False))
+        budget_confirmed = bool(args.get("budget_confirmed", False))
         if not confirmation_id:
             raise TwiggyError("INVALID_INPUT", "confirmation_id is required", 400)
         confirmation = db.get_confirmation_by_user(confirmation_id, user_id)
@@ -243,7 +320,8 @@ def _execute_tool(name: str, args: Dict[str, Any], user_id: str, db: Any) -> Dic
         all_dishes = db.get_all_dishes_paginated()
 
         commerce.validate_order_before_place(
-            confirmation, cart, restaurant, profile, high_value_confirmed, all_dishes
+            confirmation, cart, restaurant, profile, high_value_confirmed, all_dishes,
+            budget_confirmed=budget_confirmed
         )
         eta_minutes = commerce.calculate_order_eta(cart, restaurant, profile)
         now = datetime.utcnow()
@@ -353,6 +431,8 @@ def create_mcp_router(authenticate_fn: Callable[[str], str], get_db_fn: Callable
 
         method = body.get("method")
         params = body.get("params") or {}
+        if not isinstance(params, dict):
+            params = {}
         req_id = body.get("id")
 
         if method == "initialize":
@@ -366,7 +446,7 @@ def create_mcp_router(authenticate_fn: Callable[[str], str], get_db_fn: Callable
                 },
             })
 
-        if method == "notifications/initialized":
+        if isinstance(method, str) and method.startswith("notifications/"):
             return Response(status_code=202)
 
         if method == "ping":

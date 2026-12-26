@@ -6,7 +6,7 @@ no writes to production Supabase).
 import sys
 import types
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 
 # Stub db.supabase_client before importing main so tests run fully offline
@@ -231,3 +231,30 @@ def test_e2e_full_order_and_user_isolation(monkeypatch):
     r = client.post(f"/api/orders/{order_id}/cancel", headers=_auth_header(token_a))
     assert r.status_code == 200
     assert r.json()["order"]["status"] == "CANCELLED"
+
+
+def test_order_events_stream_emits_delivered_and_closes(monkeypatch):
+    fake_db = InMemoryDB()
+    monkeypatch.setattr(main, "db", fake_db)
+    client = TestClient(main.app)
+
+    token = client.post(
+        "/api/eval/token",
+        json={"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500},
+    ).json()["token"]
+
+    client.post("/api/cart/add", headers=_auth_header(token), json={"dish_id": "D0001", "quantity": 1, "mode": "add"})
+    conf_id = client.post("/api/orders/preview", headers=_auth_header(token)).json()["confirmation_id"]
+    order_id = client.post("/api/orders/place", headers=_auth_header(token), json={"confirmation_id": conf_id}).json()["order_id"]
+
+    fake_db.orders[order_id]["status"] = "PLACED"
+    fake_db.orders[order_id]["placed_at"] = (datetime.utcnow() - timedelta(minutes=45)).isoformat()
+
+    with client.stream("GET", f"/api/orders/{order_id}/events", headers=_auth_header(token)) as r:
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/event-stream")
+        body = r.read().decode()
+
+    assert "event: order_update" in body
+    assert "DELIVERED" in body
+    assert "event: done" in body

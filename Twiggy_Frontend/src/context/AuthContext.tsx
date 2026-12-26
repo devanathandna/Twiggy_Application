@@ -11,6 +11,7 @@ interface AuthContextValue {
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (email: string, password: string) => Promise<{ error: string | null; needsOnboarding: boolean }>;
+  signInWithGoogle: (credential: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
 }
 
@@ -64,13 +65,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const signInWithGoogle = async (credential: string) => {
+    try {
+      const data = await apiClient.googleSignIn(credential);
+      setUser(data.user);
+      return { error: null };
+    } catch (error) {
+      return { error: friendlyAuthError((error as Error).message) };
+    }
+  };
+
   const signOut = async () => {
     await apiClient.signOut();
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, signIn, signUp, signOut }}>
+    <AuthContext.Provider value={{ user, loading, signIn, signUp, signInWithGoogle, signOut }}>
       {children}
     </AuthContext.Provider>
   );

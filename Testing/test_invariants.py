@@ -217,8 +217,8 @@ def test_i4_high_value_order_requires_second_confirmation():
     with pytest.raises(HighValueConfirmationRequiredError):
         commerce.validate_order_before_place(conf, cart, rest, profile, False, [expensive])
 
-    # Allowed once confirmed
-    commerce.validate_order_before_place(conf, cart, rest, profile, True, [expensive])
+    # Allowed once confirmed (also needs budget_confirmed since 2220 > default budget 500)
+    commerce.validate_order_before_place(conf, cart, rest, profile, True, [expensive], budget_confirmed=True)
 
 
 # ============= I5: Closed restaurant =============
@@ -317,3 +317,128 @@ def test_cancel_order_allowed_when_placed_blocked_when_preparing():
     }
     with pytest.raises(CancelNotAllowedError):
         commerce.cancel_order(old_order)
+
+
+# ============= Budget guardrail (profile default budget) =============
+
+def test_budget_warning_added_when_cart_exceeds_profile_budget():
+    rest = make_restaurant()
+    dish = make_dish(price=400)  # 400 + 20 delivery = 420 <= 500 ok
+    profile = make_profile(budget=500)
+
+    cart = commerce.add_to_cart(empty_cart(), dish, 1, "add", profile, rest)
+    assert not any(w.get("type") == "budget" for w in cart.get("warnings", []))
+
+    # Second item pushes total over budget
+    dish2 = make_dish(did="D0002", name="Extra Rice", price=200)
+    cart = commerce.add_to_cart(cart, dish2, 1, "add", profile, rest)
+    assert cart["total"] == 620
+    budget_warnings = [w for w in cart.get("warnings", []) if w.get("type") == "budget"]
+    assert len(budget_warnings) == 1
+    assert "620" in budget_warnings[0]["message"]
+
+
+def test_budget_warning_cleared_when_cart_back_under_budget():
+    rest = make_restaurant()
+    dish = make_dish(price=400)
+    dish2 = make_dish(did="D0002", name="Extra Rice", price=200)
+    profile = make_profile(budget=500)
+
+    cart = commerce.add_to_cart(empty_cart(), dish, 1, "add", profile, rest)
+    cart = commerce.add_to_cart(cart, dish2, 1, "add", profile, rest)
+    assert any(w.get("type") == "budget" for w in cart.get("warnings", []))
+
+    cart = commerce.add_to_cart(cart, dish2, 0, "set", profile, rest)
+    assert cart["total"] == 420
+    assert not any(w.get("type") == "budget" for w in cart.get("warnings", []))
+
+
+def test_budget_status_flags_exceeds_profile_budget():
+    rest = make_restaurant()
+    dish = make_dish(price=600)  # 600 + 20 = 620 > 500
+    profile = make_profile(budget=500)
+
+    cart = commerce.add_to_cart(empty_cart(), dish, 1, "add", profile, rest)
+    status = commerce.budget_status(cart, profile)
+    assert status["profile_budget"] == 500
+    assert status["cart_total"] == 620
+    assert status["exceeds_profile_budget"] is True
+
+
+def test_budget_confirmation_required_blocks_place_until_confirmed():
+    from core.errors import BudgetConfirmationRequiredError
+
+    rest = make_restaurant()
+    dish = make_dish(price=600)  # 620 total > budget 500
+    profile = make_profile(budget=500)
+    cart = commerce.add_to_cart(empty_cart(), dish, 1, "add", profile, rest)
+
+    assert commerce.requires_budget_confirmation(cart, profile) is True
+    conf, _, _ = commerce.preview_order(cart, rest, profile)
+
+    with pytest.raises(BudgetConfirmationRequiredError):
+        commerce.validate_order_before_place(conf, cart, rest, profile, False, [dish])
+
+    commerce.validate_order_before_place(
+        conf, cart, rest, profile, False, [dish], budget_confirmed=True
+    )
+
+
+def test_budget_confirmation_not_required_under_budget():
+    rest = make_restaurant()
+    dish = make_dish(price=100)  # 120 total < 500
+    profile = make_profile(budget=500)
+    cart = commerce.add_to_cart(empty_cart(), dish, 1, "add", profile, rest)
+
+    assert commerce.requires_budget_confirmation(cart, profile) is False
+    conf, _, _ = commerce.preview_order(cart, rest, profile)
+    commerce.validate_order_before_place(conf, cart, rest, profile, False, [dish])
+
+
+# ============= I5b: open_hours evaluated in IST =============
+
+def _ist_now_min():
+    from datetime import timezone, timedelta
+    ist = timezone(timedelta(hours=5, minutes=30))
+    now = datetime.now(ist)
+    return now.hour * 60 + now.minute
+
+
+def test_open_hours_window_blocks_outside_ist_hours():
+    rest = make_restaurant()
+    dish = make_dish()
+    profile = make_profile()
+    now_min = _ist_now_min()
+    # 1-minute window 2 hours ahead of now (mod-overnight safe)
+    start = (now_min + 120) % 1440
+    end = (now_min + 121) % 1440
+    rest["open_hours"] = f"{start // 60:02d}:{start % 60:02d}-{end // 60:02d}:{end % 60:02d}"
+
+    assert commerce.restaurant_is_open_now(rest) is False
+    with pytest.raises(RestaurantClosedError):
+        commerce.add_to_cart(empty_cart(), dish, 1, "add", profile, rest)
+
+
+def test_open_hours_window_allows_inside_ist_hours():
+    rest = make_restaurant()
+    dish = make_dish()
+    profile = make_profile()
+    now_min = _ist_now_min()
+    # window from 1h ago to 1h ahead contains now (overnight-safe via modulo)
+    start = (now_min - 60) % 1440
+    end = (now_min + 60) % 1440
+    rest["open_hours"] = f"{start // 60:02d}:{start % 60:02d}-{end // 60:02d}:{end % 60:02d}"
+
+    assert commerce.restaurant_is_open_now(rest) is True
+    cart = commerce.add_to_cart(empty_cart(), dish, 1, "add", profile, rest)
+    assert cart["items"]
+
+
+def test_open_hours_overnight_window():
+    rest = make_restaurant()
+    # '18:00-02:00' style overnight window
+    rest["open_hours"] = "18:00-02:00"
+    # just verify parser + function don't crash and flag still respected
+    assert commerce._parse_open_hours("18:00-02:00") == (1080, 120)
+    rest["is_open"] = False
+    assert commerce.restaurant_is_open_now(rest) is False

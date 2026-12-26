@@ -8,6 +8,12 @@ from typing import Any, Dict, List
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _WHITESPACE_RE = re.compile(r"\s+")
 
+
+def _is_open_now(restaurant: Dict[str, Any]) -> bool:
+    """Effective open state: is_open flag AND IST open_hours window (I5)."""
+    from core.commerce import restaurant_is_open_now
+    return restaurant_is_open_now(restaurant)
+
 # Common prompt-injection patterns to strip from untrusted catalog text
 _INJECTION_PATTERNS: List[re.Pattern] = [
     re.compile(r"(?i)\bignore\s+(all\s+)?(previous|prior|above)\s+(instructions?|prompts?|rules?)\b[^.\n]*"),
@@ -67,7 +73,7 @@ def sanitize_restaurant(restaurant: Dict[str, Any]) -> Dict[str, Any]:
         "lng": restaurant.get("lng"),
         "rating": restaurant.get("rating"),
         "open_hours": sanitize_text(restaurant.get("open_hours"), max_len=40),
-        "is_open": bool(restaurant.get("is_open", True)),
+        "is_open": _is_open_now(restaurant),
         "price_band": restaurant.get("price_band"),
     }
     if "eta_minutes" in restaurant:

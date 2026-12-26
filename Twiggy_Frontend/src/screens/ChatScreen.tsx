@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, CheckCircle2, Loader2, MessageSquare, Sparkles, Trash2, User, Wrench, X } from 'lucide-react';
+import { Bot, CheckCircle2, Loader2, MessageSquare, Mic, Trash2, User, Users, Wrench, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { apiClient } from '@/lib/api';
 import {
   buildPreview, clearCart, getOrCreateConversation, loadCart, loadMessages,
-  loadOrders, loadProfile, processMessage,
+  loadOrders, loadProfile, mapApiOrder, processMessage,
 } from '@/lib/genie';
 import type { CartPreview, CartState, ChatMessage, Order, Profile, ToolCall } from '@/lib/types';
 import CartPanel from './CartPanel';
@@ -29,10 +29,19 @@ export default function ChatScreen({ profile, onProfileUpdated }: { profile: Pro
   const [networkError, setNetworkError] = useState(false);
   const [cartModal, setCartModal] = useState<CartPreview | null>(null);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordMimeRef = useRef<string>('audio/webm');
+  const recordTimerRef = useRef<number | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const cartRef = useRef<CartState | null>(null);
+  const orderRef = useRef<Order | null>(null);
+  const lastOrderStatusRef = useRef<string | null>(null);
 
   useEffect(() => { cartRef.current = cart; }, [cart]);
+  useEffect(() => { orderRef.current = order; }, [order]);
 
   useEffect(() => {
     if (!user) return;
@@ -74,6 +83,58 @@ export default function ChatScreen({ profile, onProfileUpdated }: { profile: Pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cart?.restaurantId]);
 
+  const activeOrderId = order && order.status !== 'DELIVERED' && order.status !== 'CANCELLED' ? order.id : null;
+
+  useEffect(() => {
+    if (!activeOrderId) {
+      lastOrderStatusRef.current = null;
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    lastOrderStatusRef.current = orderRef.current?.status ?? null;
+    const statusText = (status: string) => status.replace(/_/g, ' ').toLowerCase();
+
+    apiClient.streamOrderEvents(activeOrderId, {
+      onOrder: (apiOrder) => {
+        if (cancelled) return;
+        const mapped = mapApiOrder(apiOrder);
+        const previousStatus = lastOrderStatusRef.current;
+        orderRef.current = mapped;
+        setOrder(mapped);
+        lastOrderStatusRef.current = mapped.status;
+        if (previousStatus && mapped.status !== previousStatus) {
+          setMessages((m) => [...m, {
+            id: `os${Date.now()}${mapped.status}`,
+            role: 'assistant',
+            content: `Order update: ${statusText(mapped.status)}${mapped.eta ? ` — ETA ${new Date(mapped.eta).toLocaleTimeString()}` : ''}`,
+            toolCalls: [], cartPreview: null, orderId: mapped.id, createdAt: new Date().toISOString(),
+          }]);
+        }
+      },
+      onDone: () => {
+        lastOrderStatusRef.current = null;
+      },
+      onError: (message) => {
+        if (cancelled) return;
+        setNetworkError(true);
+        setMessages((m) => [...m, {
+          id: `oe${Date.now()}`, role: 'assistant',
+          content: `Live order updates paused: ${message}`,
+          toolCalls: [], cartPreview: null, orderId: activeOrderId, createdAt: new Date().toISOString(),
+        }]);
+      },
+    }, controller.signal).catch((e) => {
+      if (!cancelled && (e as Error).name !== 'AbortError') setNetworkError(true);
+    });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [activeOrderId]);
+
   const handlePreview = async () => {
     if (!user || !cart) return;
     if (cart.status === 'awaiting_confirmation' && cart.confirmationId) {
@@ -107,8 +168,14 @@ export default function ChatScreen({ profile, onProfileUpdated }: { profile: Pro
     setInput('');
     setNetworkError(false);
     const userMsg: ChatMessage = { id: `u${Date.now()}`, role: 'user', content: text, toolCalls: [], cartPreview: null, orderId: null, createdAt: new Date().toISOString() };
-    setMessages((m) => [...m, userMsg]);
+    const assistantId = `a${Date.now()}`;
+    const pendingAssistant: ChatMessage = { id: assistantId, role: 'assistant', content: '', toolCalls: [], cartPreview: null, orderId: null, createdAt: new Date().toISOString() };
+    setMessages((m) => [...m, userMsg, pendingAssistant]);
     setThinking(true);
+    const liveToolCalls: ToolCall[] = [];
+    const patchAssistant = (patch: Partial<ChatMessage>) => {
+      setMessages((m) => m.map((msg) => (msg.id === assistantId ? { ...msg, ...patch } : msg)));
+    };
     try {
       const convId = await getOrCreateConversation(user.id);
       const currentCart = cartRef.current ?? { restaurantId: null, restaurantName: null, items: [], subtotal: 0, deliveryFee: 0, total: 0, warnings: [], confirmationId: null, confirmationExpiry: null, status: 'open' as const };
@@ -117,14 +184,25 @@ export default function ChatScreen({ profile, onProfileUpdated }: { profile: Pro
         text,
         currentCart,
         profile,
-        messages.map((msg) => ({ role: msg.role, content: msg.content }))
+        messages.map((msg) => ({ role: msg.role, content: msg.content })),
+        {
+          onToolStart: (tool, params) => {
+            liveToolCalls.push({ tool, params });
+            patchAssistant({ toolCalls: [...liveToolCalls] });
+          },
+          onToolDone: (entry) => {
+            const target = [...liveToolCalls].reverse().find((t) => t.tool === entry.tool && t.result === undefined);
+            if (target) target.result = entry.result;
+            patchAssistant({ toolCalls: [...liveToolCalls] });
+          },
+        }
       );
-      const assistantMsg: ChatMessage = {
-        id: `a${Date.now()}`, role: 'assistant', content: result.assistantText,
-        toolCalls: result.toolCalls, cartPreview: null, orderId: result.placedOrder?.id ?? null,
-        createdAt: new Date().toISOString(),
-      };
-      setMessages((m) => [...m, assistantMsg]);
+      patchAssistant({
+        content: result.assistantText,
+        toolCalls: result.toolCalls,
+        cartPreview: null,
+        orderId: result.placedOrder?.id ?? null,
+      });
       if (result.newCart) {
         const named = await refreshCartName(result.newCart);
         setCart(named);
@@ -133,11 +211,10 @@ export default function ChatScreen({ profile, onProfileUpdated }: { profile: Pro
       if (result.placedOrder) setOrder(result.placedOrder);
     } catch (e) {
       setNetworkError(true);
-      setMessages((m) => [...m, {
-        id: `e${Date.now()}`, role: 'assistant',
+      patchAssistant({
         content: e instanceof Error ? e.message : 'Connection lost. Please retry.',
-        toolCalls: [], cartPreview: null, orderId: null, createdAt: new Date().toISOString(),
-      }]);
+        toolCalls: [], cartPreview: null, orderId: null,
+      });
     }
     setThinking(false);
   };
@@ -158,12 +235,84 @@ export default function ChatScreen({ profile, onProfileUpdated }: { profile: Pro
     await signOut();
   };
 
+  const handleStartGroup = async () => {
+    try {
+      const res = await apiClient.createGroup(cartRef.current?.restaurantId ?? null);
+      const url = `${window.location.origin}/group/${res.token}`;
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch { /* clipboard may be unavailable */ }
+      window.open(url, '_blank');
+    } catch (e) {
+      setMessages((m) => [...m, {
+        id: `g${Date.now()}`, role: 'assistant',
+        content: e instanceof Error ? e.message : 'Could not create group order.',
+        toolCalls: [], cartPreview: null, orderId: null, createdAt: new Date().toISOString(),
+      }]);
+    }
+  };
+
+  const pushSystemNote = (content: string) => {
+    setMessages((m) => [...m, {
+      id: `v${Date.now()}`, role: 'assistant', content,
+      toolCalls: [], cartPreview: null, orderId: null, createdAt: new Date().toISOString(),
+    }]);
+  };
+
+  const startRecording = async () => {
+    if (recording || transcribing || thinking) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : 'audio/webm';
+      const rec = new MediaRecorder(stream, { mimeType: mime });
+      recordMimeRef.current = mime;
+      recordChunksRef.current = [];
+      rec.ondataavailable = (e) => { if (e.data.size > 0) recordChunksRef.current.push(e.data); };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        if (recordTimerRef.current) { window.clearTimeout(recordTimerRef.current); recordTimerRef.current = null; }
+        const blob = new Blob(recordChunksRef.current, { type: mime });
+        recordChunksRef.current = [];
+        if (!blob.size) return;
+        setTranscribing(true);
+        try {
+          const text = await apiClient.transcribeAudio(blob, 'voice.webm');
+          if (text) setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+        } catch (e) {
+          pushSystemNote(e instanceof Error ? e.message : 'Voice transcription failed.');
+        } finally {
+          setTranscribing(false);
+        }
+      };
+      recorderRef.current = rec;
+      rec.start();
+      setRecording(true);
+      recordTimerRef.current = window.setTimeout(() => {
+        if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+      }, 30000);
+    } catch {
+      pushSystemNote('Microphone access was denied. Allow mic permission to use voice input.');
+    }
+  };
+
+  const stopRecording = () => {
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+  };
+
+  useEffect(() => () => {
+    if (recordTimerRef.current) window.clearTimeout(recordTimerRef.current);
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+  }, []);
+
   return (
     <div className="h-screen flex flex-col bg-stone-50">
       <header className="bg-white border-b border-stone-200 px-4 sm:px-6 py-3 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-orange-500 flex items-center justify-center">
-            <Sparkles className="w-5 h-5 text-white" />
+          <div className="w-9 h-9 rounded-xl bg-white border border-stone-200 flex items-center justify-center overflow-hidden">
+            <img src="/twiggy_genie_icon.png" alt="Twiggy Genie" className="w-8 h-8 object-contain" />
           </div>
           <div>
             <h1 className="font-bold text-stone-900 leading-tight">Twiggy Genie</h1>
@@ -171,6 +320,13 @@ export default function ChatScreen({ profile, onProfileUpdated }: { profile: Pro
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button" onClick={handleStartGroup} aria-label="Start group order"
+            title="Start a group order and copy the invite link"
+            className="p-2.5 rounded-lg text-stone-400 hover:text-orange-600 hover:bg-orange-50 transition-colors"
+          >
+            <Users className="w-5 h-5" />
+          </button>
           <button
             type="button" onClick={handleClearChat} aria-label="Clear chat"
             className="p-2.5 rounded-lg text-stone-400 hover:text-stone-600 hover:bg-stone-100 transition-colors"
@@ -241,6 +397,17 @@ export default function ChatScreen({ profile, onProfileUpdated }: { profile: Pro
           )}
 
           <div className="border-t border-stone-200 bg-white px-4 sm:px-6 py-4 shrink-0">
+            {recording && (
+              <p className="max-w-2xl mx-auto text-xs text-red-500 font-medium mb-2 flex items-center gap-1.5" aria-live="polite">
+                <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                Recording… release to transcribe
+              </p>
+            )}
+            {transcribing && (
+              <p className="max-w-2xl mx-auto text-xs text-stone-500 mb-2 flex items-center gap-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Transcribing…
+              </p>
+            )}
             <div className="max-w-2xl mx-auto flex gap-2">
               <label htmlFor="chat-input" className="sr-only">Message Genie</label>
               <input
@@ -250,6 +417,24 @@ export default function ChatScreen({ profile, onProfileUpdated }: { profile: Pro
                 placeholder='e.g. "Something spicy under ₹300"'
                 className="flex-1 px-4 py-3 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-orange-400 focus:border-transparent"
               />
+              <button
+                type="button"
+                onPointerDown={(e) => { e.preventDefault(); void startRecording(); }}
+                onPointerUp={stopRecording}
+                onPointerLeave={stopRecording}
+                onPointerCancel={stopRecording}
+                onContextMenu={(e) => e.preventDefault()}
+                disabled={transcribing || thinking}
+                aria-label="Hold to record a voice message"
+                title="Hold to talk — release to transcribe"
+                className={`px-4 py-3 rounded-xl border transition-colors touch-none select-none ${
+                  recording
+                    ? 'bg-red-500 border-red-500 text-white'
+                    : 'border-stone-300 text-stone-500 hover:border-orange-400 hover:text-orange-600'
+                } disabled:opacity-40`}
+              >
+                {transcribing ? <Loader2 className="w-5 h-5 animate-spin" /> : <Mic className="w-5 h-5" />}
+              </button>
               <button
                 type="button" onClick={() => sendMessage()} disabled={!input.trim() || thinking}
                 className="px-5 py-3 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-40 text-white font-semibold transition-colors"

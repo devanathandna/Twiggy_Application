@@ -5,9 +5,11 @@ import type { Profile } from '@/lib/types';
 import AuthScreen from '@/screens/AuthScreen';
 import OnboardingFlow, { OnboardingSummary } from '@/screens/OnboardingFlow';
 import ChatScreen from '@/screens/ChatScreen';
+import GroupOrderScreen from '@/screens/GroupOrderScreen';
 
 function AppInner() {
   const { user, loading, signOut } = useAuth();
+  const isGroupLink = window.location.pathname.startsWith('/group/');
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
@@ -20,6 +22,8 @@ function AppInner() {
       if (!p?.address) setShowSummary(false);
     });
   }, [user]);
+
+  if (isGroupLink) return <GroupOrderScreen />;
 
   if (loading || (user && !profileLoaded)) {
     return (

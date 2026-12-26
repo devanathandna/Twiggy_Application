@@ -77,6 +77,15 @@ class HighValueConfirmationRequiredError(TwiggyError):
         )
 
 
+class BudgetConfirmationRequiredError(TwiggyError):
+    def __init__(self, total: float, budget):
+        super().__init__(
+            "BUDGET_CONFIRMATION_REQUIRED",
+            f"Order total (₹{total}) exceeds your default budget of ₹{budget}. Confirm you want to proceed.",
+            400
+        )
+
+
 class RestaurantClosedError(TwiggyError):
     def __init__(self, restaurant_name: str):
         super().__init__(
