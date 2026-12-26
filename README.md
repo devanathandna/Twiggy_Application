@@ -200,6 +200,7 @@ Twiggy_Application/
 | `GENIE_DEBUG_STREAM` | No | `1` emits verbose LLM request/response/tool SSE events (local debug only) |
 | `GOOGLE_CLIENT_ID` | For Google login | OAuth Web client ID; must match frontend |
 | `MCP_ALLOWED_ORIGINS` | No | Extra allowed Origins for `/mcp` (localhost defaults allowed) |
+| `CORS_ALLOWED_ORIGINS` | No | Comma-separated browser origins for REST CORS (default `localhost:5173,127.0.0.1:5173`) |
 | `RATE_LIMIT_ENABLED` | No | `0` disables the gateway rate limiter |
 
 ### Frontend (`Twiggy_Frontend/.env`)

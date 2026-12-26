@@ -49,13 +49,18 @@ ORDER_EVENT_POLL_SECONDS = 5
 ORDER_EVENT_HEARTBEAT_EVERY = 3
 TERMINAL_ORDER_STATUSES = {"DELIVERED", "CANCELLED"}
 
-# CORS - Fixed: allow_credentials=False, will update origins once frontend URL known
+# CORS - origins from CORS_ALLOWED_ORIGINS env (comma-separated); defaults to local dev
+_cors_origins = [
+    o.strip()
+    for o in os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],  # TODO: Update to Lovable URL
+    allow_origins=_cors_origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
