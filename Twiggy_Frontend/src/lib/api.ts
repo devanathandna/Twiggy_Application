@@ -256,6 +256,7 @@ class ApiClient {
     history: Array<{ role: 'user' | 'assistant'; content: string }>;
     pending_confirmation_id?: string | null;
     high_value_pending?: boolean;
+    high_value_acked?: boolean;
   }) {
     return this.request('/api/chat', {
       method: 'POST',
@@ -327,6 +328,7 @@ class ApiClient {
       history: Array<{ role: 'user' | 'assistant'; content: string }>;
       pending_confirmation_id?: string | null;
       high_value_pending?: boolean;
+      high_value_acked?: boolean;
     },
     handlers: {
       onToolStart?: (tool: string, params: Record<string, unknown>) => void;

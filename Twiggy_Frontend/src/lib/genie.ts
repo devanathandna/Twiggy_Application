@@ -331,6 +331,7 @@ function matchRestaurant(
 }
 
 let pendingHighValue = false;
+let pendingHighValueAcked = false;
 
 export async function processMessage(
   _userId: string,
@@ -348,6 +349,7 @@ export async function processMessage(
     history,
     pending_confirmation_id: cart.confirmationId,
     high_value_pending: pendingHighValue,
+    high_value_acked: pendingHighValueAcked,
   };
 
   let response: any = null;
@@ -366,6 +368,7 @@ export async function processMessage(
   }
 
   pendingHighValue = Boolean(response.high_value_pending);
+  pendingHighValueAcked = pendingHighValue ? Boolean(response.high_value_acked) : false;
 
   const rawCart = response.cart || { items: [], subtotal: 0, delivery_fee: 0, total: 0, restaurant_id: null };
   const newCart: CartState = {

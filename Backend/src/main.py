@@ -243,6 +243,7 @@ class ChatRequest(BaseModel):
     history: List[ChatMessageItem] = []
     pending_confirmation_id: Optional[str] = None
     high_value_pending: bool = False
+    high_value_acked: bool = False
 
 # ============= Health Check =============
 
@@ -488,7 +489,19 @@ def place_order(request: PlaceOrderRequest, user_id: str = Depends(get_current_u
     restaurant = db.get_restaurant(cart['restaurant_id'])
     profile = db.get_profile(user_id)
     all_dishes = db.get_all_dishes_paginated()
-    
+
+    # Second-confirmation protocol: asserted flags only RECORD the ack —
+    # a repeat call is required before the order places.
+    pending_acks = commerce.pending_order_acks(cart, profile or {}, confirmation)
+    asserted = {"high_value": request.high_value_confirmed, "budget": request.budget_confirmed}
+    to_ack = [a for a in pending_acks if asserted.get(a)]
+    if to_ack:
+        db.update_confirmation(request.confirmation_id, {f"{a}_acked": True for a in to_ack})
+        return {
+            "acknowledged": to_ack,
+            "message": "Acknowledged. Call place_order again with the same arguments to complete the order.",
+        }
+
     # Validate before claiming
     commerce.validate_order_before_place(
         confirmation, cart, restaurant, profile,
@@ -708,6 +721,7 @@ async def chat_with_genie(request: ChatRequest, user_id: str = Depends(get_curre
         db=db,
         pending_confirmation_id=request.pending_confirmation_id,
         high_value_pending=request.high_value_pending,
+        high_value_acked=request.high_value_acked,
     )
 
 @app.post("/api/chat/stream")
@@ -725,6 +739,7 @@ async def chat_stream_with_genie(request: ChatRequest, user_id: str = Depends(ge
         db=db,
         pending_confirmation_id=request.pending_confirmation_id,
         high_value_pending=request.high_value_pending,
+        high_value_acked=request.high_value_acked,
         emit=emit,
     ))
     task.add_done_callback(lambda _: queue.put_nowait(None))

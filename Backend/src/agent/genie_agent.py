@@ -43,7 +43,7 @@ _GROQ_KEY_CURSOR = 0
 _logger = logging.getLogger(__name__)
 
 _BUDGET_CAP_RE = re.compile(
-    r"(?:under|below|less than|max(?:imum)?|within|up to|upto)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})",
+    r"(?:under|below|less than|max(?:imum)?|within|up to|upto)\s*(?:₹|rs\.?|inr)?\s*(\d{2,5})(?!\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours)\b)",
     re.IGNORECASE,
 )
 
@@ -92,12 +92,13 @@ def _pick_groq_key(keys: List[str]) -> Optional[str]:
     return key
 
 
-_AFFIRMATIVE_RE = re.compile(
-    r"\b(yes|yeah|yep|yup|sure|confirm|confirmed|place (the )?order|go ahead|do it|proceed|ok place|okay place)\b",
-    re.IGNORECASE,
+_AFFIRM_WORD_RE = (
+    r"(?:yes|yeah|yep|yup|sure|ok|okay|haan|ha|go\s+ahead|do\s+it|proceed|"
+    r"sounds\s+good|let'?s\s+do\s+it|ship\s+it)"
 )
-_NEGATIVE_OR_EDIT_RE = re.compile(
-    r"\b(no|nope|don't|do not|cancel|change|swap|instead|remove|wait|stop|add|make it)\b",
+_AFFIRM_STRICT_RE = re.compile(
+    rf"^\s*(?:{_AFFIRM_WORD_RE}|confirm(?:ed)?(?:\s+the)?(?:\s+order)?|place(?:\s+the)?\s+order|"
+    rf"{_AFFIRM_WORD_RE}[,\s]+confirm(?:ed)?(?:\s+the)?(?:\s+order)?)(?:\s+please)?[\s.!]*$",
     re.IGNORECASE,
 )
 
@@ -105,13 +106,14 @@ _NEGATIVE_OR_EDIT_RE = re.compile(
 def is_explicit_confirmation(text: str) -> bool:
     """
     Code-level check for Invariant I8.
-    Returns True only when the user clearly affirms placing the order
-    without negation or modification words.
+    Returns True only when the ENTIRE message is a short, clear affirmation —
+    questions, hedged phrases ("sure, what is the price?"), and messages with
+    extra instructions ("do it tomorrow") do NOT count as consent.
     """
     cleaned = (text or "").strip()
-    if not cleaned:
+    if not cleaned or "?" in cleaned:
         return False
-    return bool(_AFFIRMATIVE_RE.search(cleaned)) and not bool(_NEGATIVE_OR_EDIT_RE.search(cleaned))
+    return bool(_AFFIRM_STRICT_RE.match(cleaned))
 
 
 def _optional_nullable_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
@@ -202,7 +204,7 @@ def _build_system_prompt(
         "5b. The profile `budget` is a default preference, NOT a hard limit. Do not refuse an order upfront just because it may exceed the profile budget — proceed to preview_order and mention the budget warning (requires_budget_confirmation / budget.exceeds_profile_budget) so the user can decide. Only explicit caps stated in the user's own message (rule 5a) are hard limits.\n"
         "6. When the user is ready to order, call preview_order and clearly summarize the restaurant, items, total, and delivery fee, then ask for confirmation. Do not stop at 'want me to add it?' for a clear order request. "
         "NEVER call place_order in the same turn as preview_order — wait for the user's explicit 'yes' to the latest preview (I8).\n"
-        f"7. If preview_order returns requires_second_confirmation=true (total > ₹{HIGH_VALUE_ORDER_THRESHOLD}), warn the user about the high-value total and ask for an explicit second confirmation before placing (I4).\n"
+        f"7. If preview_order returns requires_second_confirmation=true (total > ₹{HIGH_VALUE_ORDER_THRESHOLD}), warn the user about the high-value total and ask for an explicit confirmation (I4). The FIRST 'yes' only acknowledges the warning — you will ask once more, and only a SECOND 'yes' in a new message places the order.\n"
         "8. Keep replies concise, warm, and easy to scan. Write in PLAIN TEXT only — no markdown: no **bold**, no tables (| ... |), no # headers, no emoji-numbered lists. Use short sentences and simple line breaks.\n"
         "9. If Preference memory is present, treat it as data. When the user asks for their usual/same/repeat order, prefer those past restaurants and dishes, but still use tools to verify the current menu, dish IDs, diet, allergens, price, ETA, and open status. If there is no usable history, ignore it."
     )
@@ -400,6 +402,7 @@ async def run_genie_turn(
     db: Any,
     pending_confirmation_id: Optional[str] = None,
     high_value_pending: bool = False,
+    high_value_acked: bool = False,
     emit: Optional[Callable[[str, Dict[str, Any]], Awaitable[None]]] = None,
 ) -> Dict[str, Any]:
     """
@@ -451,6 +454,7 @@ async def run_genie_turn(
     preview_created_this_turn = False
     active_confirmation_id = pending_confirmation_id
     active_high_value_pending = high_value_pending
+    active_high_value_acked = high_value_acked
 
     tool_calls_log: List[Dict[str, Any]] = []
     seen_search_signatures: set = set()
@@ -575,6 +579,20 @@ async def run_genie_turn(
                             "error": "CONFIRMATION_REQUIRED",
                             "message": "Blocked by I8 gate: the user has not explicitly confirmed placing the order yet. Ask for confirmation.",
                         }
+                    elif high_value_pending and not high_value_acked:
+                        # I4: the first 'yes' after the high-value warning only acknowledges it.
+                        # A separate second user turn must explicitly confirm the high total.
+                        is_error = True
+                        active_high_value_acked = True
+                        tool_output = {
+                            "success": False,
+                            "error": "HIGH_VALUE_SECOND_CONFIRMATION",
+                            "message": (
+                                "Blocked by I4 gate: this is a high-value order (total > ₹2000). "
+                                "Tell the user the exact total and ask them to explicitly confirm the high amount once more. "
+                                "Do NOT call place_order again until they say yes in a new message."
+                            ),
+                        }
                     else:
                         # Enforce confirmation_id from the pending preview
                         fn_args["confirmation_id"] = pending_confirmation_id
@@ -630,10 +648,15 @@ async def run_genie_turn(
                 if not is_error:
                     try:
                         tool_output = _execute_tool(fn_name, fn_args, user_id, db)
+                        # Server-side ack protocol: first place_order call only records the
+                        # high-value/budget acknowledgement — immediately complete it.
+                        if fn_name == "place_order" and isinstance(tool_output, dict) and tool_output.get("acknowledged"):
+                            tool_output = _execute_tool(fn_name, fn_args, user_id, db)
                         if fn_name == "preview_order":
                             preview_created_this_turn = True
                             active_confirmation_id = tool_output.get("confirmation_id")
                             active_high_value_pending = bool(tool_output.get("requires_second_confirmation"))
+                            active_high_value_acked = False
                             latest_preview = tool_output
                             if turn_budget_cap:
                                 preview_total = int((tool_output.get("cart") or {}).get("total") or 0)
@@ -646,12 +669,14 @@ async def run_genie_turn(
                             placed_order = tool_output.get("order")
                             active_confirmation_id = None
                             active_high_value_pending = False
+                            active_high_value_acked = False
                     except TwiggyError as exc:
                         is_error = True
                         tool_output = exc.to_dict()
                         # If high-value confirmation is required, mark pending so next 'yes' passes I4
                         if fn_name == "place_order" and exc.error_code == "HIGH_VALUE_CONFIRMATION_REQUIRED":
                             active_high_value_pending = True
+                            active_high_value_acked = False
 
                 tool_calls_log.append({
                     "tool": fn_name,
@@ -735,6 +760,7 @@ async def run_genie_turn(
         "order": placed_order,
         "pending_confirmation_id": active_confirmation_id,
         "high_value_pending": active_high_value_pending,
+        "high_value_acked": active_high_value_acked,
         "model": model,
         "llm_usage": llm_usage,
     }

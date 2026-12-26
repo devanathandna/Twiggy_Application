@@ -127,6 +127,10 @@ class SupabaseDB:
     def get_confirmation_by_user(self, confirmation_id: str, user_id: str) -> Optional[Dict[str, Any]]:
         result = supabase.table("confirmations").select("*").eq("id", confirmation_id).eq("user_id", user_id).maybe_single().execute()
         return result.data if result else None
+
+    def update_confirmation(self, confirmation_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
+        result = supabase.table("confirmations").update(updates).eq("id", confirmation_id).execute()
+        return result.data[0] if result.data else {}
     
     # ============= Order Operations (FIXED: Atomic Transaction) =============
     

@@ -449,6 +449,20 @@ def preview_order(cart: Dict[str, Any], restaurant: Dict, profile: Dict) -> Tupl
     return confirmation_data, confirmation_id, requires_second_confirmation
 
 
+def pending_order_acks(cart: Dict[str, Any], profile: Dict, confirmation: Dict) -> List[str]:
+    """
+    Acknowledgements still required before placing, based on the stored
+    confirmation row — NOT on client-asserted booleans. Returns a subset of
+    ['high_value', 'budget'] that must be acked by a prior place_order call.
+    """
+    pending = []
+    if cart.get('total', 0) > HIGH_VALUE_ORDER_THRESHOLD and not confirmation.get('high_value_acked'):
+        pending.append('high_value')
+    if requires_budget_confirmation(cart, profile) and not confirmation.get('budget_acked'):
+        pending.append('budget')
+    return pending
+
+
 def compute_order_status(placed_at: datetime) -> str:
     """Compute order status from placed_at time"""
     if placed_at.tzinfo is None:

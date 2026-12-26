@@ -201,7 +201,37 @@ TOOLS: List[Dict[str, Any]] = [
 
 # ============= Tool Execution =============
 
+_ARG_TYPE_CHECKS = {
+    "string": lambda v: isinstance(v, str),
+    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "boolean": lambda v: isinstance(v, bool),
+    "array": lambda v: isinstance(v, list),
+    "object": lambda v: isinstance(v, dict),
+}
+
+
+def _validate_tool_args(name: str, args: Dict[str, Any]) -> Optional[str]:
+    """Validate tool arguments against the declared inputSchema — wrong types
+    must produce INVALID_INPUT, never a 500."""
+    schema = next((t.get("inputSchema") for t in TOOLS if t.get("name") == name), None)
+    if schema is None:
+        return f"Unknown tool: {name}"
+    props = schema.get("properties") or {}
+    for key, value in args.items():
+        if key not in props:
+            return f"Unexpected argument '{key}' for {name}"
+        expected = props[key].get("type")
+        check = _ARG_TYPE_CHECKS.get(expected or "")
+        if check and not check(value):
+            return f"Argument '{key}' for {name} must be of type {expected}"
+    return None
+
+
 def _execute_tool(name: str, args: Dict[str, Any], user_id: str, db: Any) -> Dict[str, Any]:
+    arg_error = _validate_tool_args(name, args)
+    if arg_error:
+        raise TwiggyError("INVALID_INPUT", arg_error, 400)
     if name == "search_restaurants":
         profile = db.get_profile(user_id)
         all_restaurants = db.get_all_restaurants()
@@ -318,6 +348,18 @@ def _execute_tool(name: str, args: Dict[str, Any], user_id: str, db: Any) -> Dic
         restaurant = db.get_restaurant(cart["restaurant_id"])
         profile = db.get_profile(user_id) or {}
         all_dishes = db.get_all_dishes_paginated()
+
+        # Second-confirmation protocol: asserted flags only RECORD the ack on the
+        # stored confirmation — a repeat call is required before the order places.
+        pending_acks = commerce.pending_order_acks(cart, profile, confirmation)
+        asserted = {"high_value": high_value_confirmed, "budget": budget_confirmed}
+        to_ack = [a for a in pending_acks if asserted.get(a)]
+        if to_ack:
+            db.update_confirmation(confirmation_id, {f"{a}_acked": True for a in to_ack})
+            return {
+                "acknowledged": to_ack,
+                "message": "Acknowledged. Call place_order again with the same arguments to complete the order.",
+            }
 
         commerce.validate_order_before_place(
             confirmation, cart, restaurant, profile, high_value_confirmed, all_dishes,
