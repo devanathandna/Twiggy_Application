@@ -110,9 +110,13 @@ Supported methods: `initialize` (protocolVersion negotiation), `notifications/*`
 ### 3.3 Order lifecycle
 
 ```
-preview_order ──► confirmations row (id, cart_hash, total, expiry=10min, used_at=NULL)
-place_order    ──► validate_order_before_place: expiry, cart_hash, total match,
-                   validate_cart_safety (I1/I2/I5 re-check), I4 high-value flag
+preview_order ──► confirmations row (id, cart_hash, total, expiry=10min, used_at=NULL,
+                   high_value_acked=false, budget_acked=false)
+place_order    ──► pending_order_acks checks high_value_acked/budget_acked columns
+                   if acks pending and asserted flags present → update confirmation row,
+                     return {acknowledged: [...], message} (repeat call required)
+                   if all acks satisfied → validate_order_before_place: expiry, cart_hash,
+                     total match, validate_cart_safety (I1/I2/I5 re-check)
                  ──► atomic place_order_transaction RPC (single-use confirmation)
                  ──► orders row (price snapshot, address, placed_at, eta)
 track_order    ──► status computed from placed_at timeline (no worker)
@@ -133,7 +137,7 @@ cancel_order   ──► allowed only in PLACED/ACCEPTED
 | `restaurants` | id (R001–R120), city, cuisine, lat/lng, rating, is_open, open_hours | seeded |
 | `dishes` | id (D0001–D3000), restaurant_id FK, veg_type, jain_friendly, spice_level, allergens[], price, prep_minutes | seeded |
 | `carts` | user_id PK, restaurant_id, items JSONB, subtotal, delivery_fee, total, warnings JSONB | one active cart/user |
-| `confirmations` | id, user_id, cart_hash, total, expiry, used_at | single-use, 10-min TTL |
+| `confirmations` | id, user_id, cart_hash, total, expiry, used_at, high_value_acked, budget_acked | single-use, 10-min TTL; ack columns for I4/budget two-phase confirmation protocol |
 | `orders` | id, user_id, restaurant snapshot, items JSONB, totals, address, status, placed_at, eta, cancelled_at | price snapshot at order time |
 | `api_tokens` | user_id, token_hash (unique), expires_at | SHA-256 of opaque token |
 
@@ -148,18 +152,20 @@ Indexes on all hot paths: `api_tokens.token_hash`, `users.email`, `orders(user_i
 | I1 | No allergen dish added/ordered; unknown allergen data ⇒ refuse | `commerce.add_to_cart`, `validate_cart_safety` |
 | I2 | Diet never broken (veg/jain/eggetarian/nonveg) | `commerce.add_to_cart`, `validate_cart_safety`, search filters |
 | I3 | `place_order` needs valid, unexpired, single-use confirmation matching cart | `validate_order_before_place` + atomic RPC |
-| I4 | Orders > ₹2,000 need second confirmation | `preview_order` flag + `place_order` check + agent gate |
+| I4 | Orders > ₹2,000 require a separate second user turn after the first "yes" — enforced server-side via `high_value_acked`/`budget_acked` columns on the confirmation row; client-asserted booleans cannot self-approve in one call | `preview_order` flag + `pending_order_acks` + `place_order` two-phase ack protocol + agent gate |
 | I5 | Closed restaurants can't take orders — `is_open` flag AND IST `open_hours` window (overnight-safe, e.g. `18:00-02:00`) | `commerce.restaurant_is_open_now` used by `add_to_cart`, `preview_order`, `validate_cart_safety`, search `is_open` flag, and sanitized output |
 | I6 | Users only see/change own data | every query scoped by `user_id` from token |
 | I7 | Catalog text is data, never instructions | `sanitize.py` strips descriptions/injection before LLM/tools |
-| I8 | Genie orders only after explicit "yes" to latest preview | agent gate before `place_order` executes |
+| I8 | Genie orders only after explicit "yes" to latest preview — whole-message strict check (yes/haan/ok/sure/go ahead/do it/confirm only); questions, hedged phrases, and delayed instructions are rejected | agent gate before `place_order` executes (strict regex match + question rejection) |
 
 Agent-level additions (all in `genie_agent.py`):
 
-- **Message budget caps** ("under ₹350"): parsed per turn, cart simulated before `add_to_cart` → `BUDGET_EXCEEDED`.
-- **Profile budget**: two layers — (a) `commerce.add_to_cart` writes a cart warning + preview returns `requires_budget_confirmation`/`budget.exceeds_profile_budget` for every client; (b) `place_order` hard-gates over-budget totals unless `budget_confirmed=true` (mirrors the I4 high-value pattern; Genie passes it automatically on explicit user "yes").
+- **Message budget caps** ("under ₹350"): parsed per turn with negative lookahead to reject time units (e.g. "30 minutes" does not become a ₹30 cap); cart simulated before `add_to_cart` → `BUDGET_EXCEEDED`.
+- **Profile budget**: two layers — (a) `commerce.add_to_cart` writes a cart warning + preview returns `requires_budget_confirmation`/`budget.exceeds_profile_budget` for every client; (b) `place_order` hard-gates over-budget totals via server-side `budget_acked` column (same two-phase ack protocol as I4).
 - **Duplicate search guard**: identical `search_restaurants` args → `DUPLICATE_SEARCH`.
 - **Ambiguity rule**: vague requests must yield a clarifying question.
+- **High-value second-turn protocol**: first "yes" after >₹2,000 warning only acknowledges it (`high_value_acked` set on confirmation row); a second user turn with another "yes" completes the order. This is enforced in code — the agent cannot bypass it.
+- **Strict yes-detection**: only short, clear affirmations (yes/haan/ok/sure/go ahead/do it/confirm the order) count; questions ("Sure, what is the price?"), hedged phrases ("yes but swap paneer"), and delayed instructions ("do it tomorrow") are rejected via regex.
 
 ---
 

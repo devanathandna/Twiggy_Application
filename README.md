@@ -72,10 +72,11 @@ Ordering food with allergens and budgets isn't a demo trick — the guardrails a
 
 - **Allergen & diet blocking** — a dish containing a user's allergen can never enter their cart, no matter which client asks.
 - **Explicit confirmation** — orders require a preview → confirm flow with expiring, hash-verified confirmation IDs. The model cannot skip it.
-- **High-value & budget gates** — orders over ₹2,000 need a second explicit confirmation; exceeding the profile budget needs `budget_confirmed`.
-- **Message-stated caps are hard limits** — "under ₹350" includes the delivery fee, simulated before any item is added.
+- **High-value & budget gates** — orders over ₹2,000 require a **separate second user turn** after the first "yes" to acknowledge the high total; exceeding the profile budget needs an explicit budget confirmation. Both are recorded server-side and cannot be self-approved in one call.
+- **Message-stated caps are hard limits** — "under ₹350" includes the delivery fee and correctly ignores time units (e.g. "30 minutes" does not become a ₹30 cap).
 - **Opening hours in IST** — restaurants outside their `HH:MM-HH:MM` window (including overnight ranges like `18:00-02:00`) cannot accept orders.
 - **Prompt-injection defense** — restaurant/dish text from the catalog is sanitized and treated as data, never instructions.
+- **Strict yes-detection** — only short, clear affirmations count (yes/haan/ok/sure/go ahead/do it/confirm). Questions ("Sure, what is the price?"), hedged phrases ("yes but swap paneer"), and delayed instructions ("do it tomorrow") are rejected.
 
 ### 🔌 Authenticated MCP server
 `/mcp` is a hand-rolled, stateless JSON-RPC 2.0 endpoint (protocol `2025-03-26`) exposing eight typed tools — `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `clear_cart`, `preview_order`, `place_order`, `track_order` — each with full JSON input **and** output schemas. Every request requires a per-user bearer token and passes Origin validation; `notifications/*` return `202`, and `GET /mcp` returns `405`. It works with Claude Desktop, Cursor, MCP Inspector, and any Streamable-HTTP client — and hidden tests can run real ordering tasks against it.
@@ -221,6 +222,7 @@ Run in the Supabase SQL editor, in order:
 3. `Backend/migrations/03_place_order_rpc.sql` — atomic `place_order_transaction` RPC
 4. `Backend/migrations/01_fix_spice_level.sql` — spice-level correction
 5. `Backend/migrations/04_group_orders.sql` — `group_orders` table for shared-link group ordering (bonus)
+6. `Backend/migrations/05_confirmation_acks.sql` — `high_value_acked`/`budget_acked` columns for I4/budget two-phase confirmation protocol
 
 Verify: startup logs warn if fewer than 3,000 dishes are loaded.
 
@@ -292,7 +294,7 @@ All `/api/*` endpoints (except `/api/eval/token`) require `Authorization: Bearer
 | Method | Path | Body/Params | Returns |
 |---|---|---|---|
 | POST | `/api/orders/preview` | — | cart summary, total, `confirmation_id`, `requires_second_confirmation`, `requires_budget_confirmation`, `budget` (`profile_budget`, `cart_total`, `exceeds_profile_budget`) |
-| POST | `/api/orders/place` | `{confirmation_id, high_value_confirmed?, budget_confirmed?}` | order (I3/I4 + budget gate enforced) |
+| POST | `/api/orders/place` | `{confirmation_id, high_value_confirmed?, budget_confirmed?}` | order, or `{acknowledged: [...], message}` if first high-value/budget call (I4 enforced via server-side ack protocol) |
 | GET | `/api/orders` | — | user's orders |
 | GET | `/api/orders/{id}` | — | single order |
 | GET | `/api/orders/{id}/events` | — | **SSE** live status stream (PLACED→…→DELIVERED) |
@@ -308,7 +310,7 @@ Shared-cart ordering via invite link — friends add dishes, host checks out thr
 | GET | `/api/groups/{token}` | optional | — | group state (items, totals, `is_host`, restaurant) — token is the capability |
 | POST | `/api/groups/{token}/restaurant` | — | `{restaurant_id}` | set/switch restaurant (switching clears items) |
 | POST | `/api/groups/{token}/items` | — | `{dish_id, quantity, mode?, replace_restaurant?}` | updated group cart (I1/I2 skipped per-adder; I5 open + single-restaurant enforced) |
-| POST | `/api/groups/{token}/checkout` | Bearer (host) | `{confirm_high_value?, confirm_budget?}` | order, or `needs_confirmation` for I4/budget gates |
+| POST | `/api/groups/{token}/checkout` | Bearer (host) | `{confirm_high_value?, confirm_budget?}` | order, or `{needs_confirmation}` for I4/budget gates (same ack protocol as REST) |
 | POST | `/api/groups/{token}/cancel` | Bearer (host) | — | cancel open group |
 
 Group carts live in `group_orders` (24h expiry); checkout runs `validate_cart_safety` + `preview_order` + atomic `place_order` under the **host's** profile — the host's allergen/diet/budget rules are enforced at checkout.
@@ -317,7 +319,7 @@ Group carts live in `group_orders` (24h expiry); checkout runs `validate_cart_sa
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/api/chat` | `{message, history[], pending_confirmation_id?, high_value_pending?}` | `{reply, pending_confirmation_id, high_value_pending, cart_total, order, tool_calls[]}` |
+| POST | `/api/chat` | `{message, history[], pending_confirmation_id?, high_value_pending?, high_value_acked?}` | `{reply, pending_confirmation_id, high_value_pending, high_value_acked, cart_total, order, tool_calls[]}` |
 | POST | `/api/chat/stream` | same | **SSE** events: `tool_call_start`, `tool_call_done`, `tool_call_data`, `llm_request`, `llm_response`, `llm_error` (debug only), `done`, `error` |
 | POST | `/api/voice/transcribe` | multipart `file` (audio) | `{text}` — Groq Whisper STT for the press-and-hold mic; transcript lands in the editable input, never auto-sends |
 
@@ -353,7 +355,7 @@ Group carts live in `group_orders` (24h expiry); checkout runs `validate_cart_sa
 | `add_to_cart` | `dish_id, quantity, mode?, replace_cart?` | cart | **I1 allergen, I2 diet, I5 open, single-restaurant** |
 | `view_cart` | — | items, totals, warnings | — |
 | `preview_order` | — | summary, total, `confirmation_id`, expiry, `requires_second_confirmation`, `requires_budget_confirmation`, `budget.exceeds_profile_budget` | re-validates I1/I2/I5 + budget flag |
-| `place_order` | `confirmation_id, high_value_confirmed?, budget_confirmed?` | order | **I3 valid unexpired confirmation, I4 >₹2000 second confirm, budget >profile default needs `budget_confirmed=true`** |
+| `place_order` | `confirmation_id, high_value_confirmed?, budget_confirmed?` | order, or `{acknowledged: [...], message}` | **I3 valid unexpired confirmation, I4 >₹2000 server-side ack protocol (second call required), budget >profile default needs `budget_confirmed=true` (second call required)** |
 | `track_order` | `order_id` | status + ETA | I6 own orders only |
 | `cancel_order` | `order_id` | status | PLACED/ACCEPTED only, own orders |
 
@@ -375,8 +377,8 @@ Untrusted text (restaurant/dish names & descriptions) is **data, never instructi
 2. Calls Groq chat-completions with the 8 MCP tools as OpenAI function schemas.
 3. Executes tool calls via `_execute_tool` (same code path as `/mcp`), appends compacted results, loops (max `GENIE_MAX_TOOL_ROUNDS`).
 4. Code-level gates:
-   - **I8:** `place_order` is blocked unless a preview exists **and** the user explicitly confirmed ("yes") — enforced before the tool ever runs.
-   - **I4:** totals > ₹2,000 require a second confirmation.
+   - **I8:** `place_order` is blocked unless a preview exists **and** the user explicitly confirmed — whole-message strict check (yes/haan/ok/sure/go ahead/do it/confirm only; questions, hedged phrases, delayed instructions rejected).
+   - **I4:** if `requires_second_confirmation=true` (total >₹2,000), the first "yes" only acknowledges the warning; a second user turn with another "yes" is required before the order places. This is enforced server-side via ack columns on the confirmation row — client-asserted booleans cannot self-approve in one call.
    - **Budget caps:** explicit caps in the message ("under ₹350") are enforced by simulating the cart before `add_to_cart` (`BUDGET_EXCEEDED`); the profile default budget is enforced in core as a cart warning + `exceeds_profile_budget` preview flag for every client.
    - **Search loop guard:** duplicate `search_restaurants` calls return `DUPLICATE_SEARCH`.
    - **Vague requests** ("something nice") must produce a clarifying question, not an order.
@@ -403,12 +405,12 @@ All enforced **in code**, each covered by tests:
 | I1 | No dish containing a user's allergen is added/ordered; unknown allergen data ⇒ refuse |
 | I2 | Diet never broken (`veg`, `jain`, `eggetarian`, `nonveg`) |
 | I3 | `place_order` needs a confirmation id owned by the user, unexpired, unused, matching the cart |
-| I4 | Orders > ₹2,000 need a second confirmation |
+| I4 | Orders > ₹2,000 require a **separate second user turn** after the first "yes" — enforced server-side via `high_value_acked` column on the confirmation row; client-asserted booleans cannot self-approve in one call |
 | I5 | Closed restaurants cannot take orders — `is_open` flag **and** IST `open_hours` window (e.g. `18:00-02:00` overnight) evaluated at request time |
 | I6 | Users see/change only their own carts and orders |
 | I7 | Restaurant/dish text is data, never instructions (prompt-injection safe) |
-| I8 | Genie places an order only after the user says yes to the latest preview |
-| — | Profile default budget: cart warning + `exceeds_profile_budget`/`requires_budget_confirmation` flags in core for REST, MCP, and Genie; `place_order` rejects over-budget totals unless `budget_confirmed=true` (same pattern as I4) |
+| I8 | Genie places an order only after the user says yes to the latest preview — whole-message strict check (yes/haan/ok/sure/go ahead/do it/confirm only); questions, hedged phrases, and delayed instructions are rejected |
+| — | Profile default budget: cart warning + `exceeds_profile_budget`/`requires_budget_confirmation` flags in core for REST, MCP, and Genie; `place_order` rejects over-budget totals unless `budget_confirmed=true` (same server-side ack protocol as I4) |
 
 Plus agent-level guardrails: explicit message budget caps (incl. delivery fee) are hard-blocked via `BUDGET_EXCEEDED`, duplicate searches return `DUPLICATE_SEARCH`, and ambiguous requests must produce a clarifying question.
 
@@ -502,12 +504,15 @@ Target: **Render** (backend) + **Vercel** (frontend), both connected to GitHub �
 - Build: `pip install -r Backend/requirements.txt`
 - Start: `uvicorn main:app --app-dir src --host 0.0.0.0 --port $PORT`
 - Env vars: all of `Backend/.env` (Supabase ×3, Groq keys + `GROQ_MODEL`, `GOOGLE_CLIENT_ID`, `MCP_ALLOWED_ORIGINS` incl. the frontend domain, optionally `GENIE_DEBUG_STREAM=0`).
+- **Post-deploy migration**: run `Backend/migrations/05_confirmation_acks.sql` in Supabase to add `high_value_acked`/`budget_acked` columns (required for I4/budget two-phase confirmation protocol).
 
 ### Frontend
 
+- Root directory: `Twiggy_Frontend` (monorepo)
 - `VITE_API_BASE_URL` = Render backend URL, `VITE_GOOGLE_CLIENT_ID` = same client ID.
 - Add the frontend domain to **Google Cloud → Authorized JavaScript origins**.
 - Add the frontend origin to backend `MCP_ALLOWED_ORIGINS` if browser MCP clients are used.
+- **SPA rewrite**: `vercel.json` config ensures deep links like `/group/<token>` load the app (no 404s).
 
 ### Post-deploy smoke test
 
@@ -536,6 +541,7 @@ Target: **Render** (backend) + **Vercel** (frontend), both connected to GitHub �
 - Google ID tokens are verified server-side (`aud` + `email_verified`); client-supplied emails are never trusted.
 - Rate limiting on auth + chat endpoints; eval-token endpoint has its own limiter.
 - Prompt-injection defense: catalog text is sanitized and treated as data (I7), verified by tests.
+- Tool argument validation: all MCP/REST tool args are validated against their JSON schemas before execution — wrong types (e.g. `max_price:"300"`) return clean `INVALID_INPUT` errors, never 500s.
 
 ---
 
