@@ -385,6 +385,7 @@ DEFAULT_MCP_ALLOWED_ORIGINS = (
     "http://127.0.0.1:5173",
     "http://localhost:6274",
     "http://127.0.0.1:6274",
+    "https://twiggy-application.vercel.app",
 )
 
 
