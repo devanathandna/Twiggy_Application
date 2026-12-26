@@ -4,6 +4,10 @@
   <img src="Twiggy_Frontend/public/twiggy_genie_icon.png" width="120" alt="Twiggy Genie logo">
 </p>
 
+<p align="center">
+  <a href="https://github.com/devanathandna/Twiggy_Application/actions"><img src="https://github.com/devanathandna/Twiggy_Application/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
+
 AI-powered food ordering for Twiggy — a hackathon project built around a commerce backend, an authenticated MCP server, and **Genie**, Twiggy's own web agent that orders food through natural language.
 
 > Example request Genie handles end-to-end:
