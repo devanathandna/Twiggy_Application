@@ -19,7 +19,7 @@ const SUGGESTIONS = [
   'Add a biryani for me',
 ];
 
-export default function ChatScreen({ profile, onProfileUpdated }: { profile: Profile | null; onProfileUpdated: (p: Profile) => void }) {
+export default function ChatScreen({ profile, onProfileUpdated, backendUp }: { profile: Profile | null; onProfileUpdated: (p: Profile) => void; backendUp?: boolean | null }) {
   const { user, signOut } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -315,7 +315,22 @@ export default function ChatScreen({ profile, onProfileUpdated }: { profile: Pro
             <img src="/twiggy_genie_icon.png" alt="Twiggy Genie" className="w-8 h-8 object-contain" />
           </div>
           <div>
-            <h1 className="font-bold text-stone-900 leading-tight">Twiggy Genie</h1>
+            <h1 className="font-bold text-stone-900 leading-tight flex items-center gap-2">
+              Twiggy Genie
+              {backendUp !== undefined && (
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-medium"
+                  title={backendUp === null ? 'Checking backend…' : backendUp ? 'Backend online' : 'Backend unreachable — it may be waking up'}
+                >
+                  <span className={`w-2 h-2 rounded-full ${
+                    backendUp === null ? 'bg-amber-400 animate-pulse' : backendUp ? 'bg-green-500' : 'bg-red-500'
+                  }`} />
+                  <span className="text-stone-400">
+                    {backendUp === null ? 'checking' : backendUp ? 'online' : 'waking up'}
+                  </span>
+                </span>
+              )}
+            </h1>
             <p className="text-xs text-stone-400">AI food ordering</p>
           </div>
         </div>

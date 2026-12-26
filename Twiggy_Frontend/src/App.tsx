@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { apiClient } from '@/lib/api';
 import { loadProfile, saveProfile } from '@/lib/genie';
 import type { Profile } from '@/lib/types';
 import AuthScreen from '@/screens/AuthScreen';
@@ -13,6 +14,23 @@ function AppInner() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
+  const [backendUp, setBackendUp] = useState<boolean | null>(null);
+
+  // Wake the backend (Render free tier sleeps when idle) + keep a status signal
+  useEffect(() => {
+    let alive = true;
+    const ping = async () => {
+      try {
+        await apiClient.health();
+        if (alive) setBackendUp(true);
+      } catch {
+        if (alive) setBackendUp(false);
+      }
+    };
+    ping();
+    const id = setInterval(ping, 60000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
 
   useEffect(() => {
     if (!user) { setProfile(null); setProfileLoaded(false); setShowSummary(false); return; }
@@ -53,7 +71,7 @@ function AppInner() {
     return <OnboardingSummary profile={profile} onContinue={() => setShowSummary(false)} />;
   }
 
-  return <ChatScreen profile={profile} onProfileUpdated={setProfile} />;
+  return <ChatScreen profile={profile} onProfileUpdated={setProfile} backendUp={backendUp} />;
 }
 
 export default function App() {

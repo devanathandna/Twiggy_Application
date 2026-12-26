@@ -50,6 +50,12 @@ class ApiClient {
     return data;
   }
 
+  async health() {
+    const response = await fetch(`${API_BASE_URL}/health`);
+    if (!response.ok) throw new Error('Backend unreachable');
+    return response.json();
+  }
+
   // ============= Auth Endpoints =============
 
   async signUp(email: string, password: string) {
