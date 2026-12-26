@@ -456,19 +456,21 @@ Logs every SSE event with timestamps + gaps, full LLM payloads/responses (requir
 
 ### Latest results
 
-Local run, 25 intents (`evals/results/eval_20261225_173904.json`):
+**Deployed run** — 25 intents against `https://twiggy-genie-application.onrender.com`, 19:40 IST (`evals/results/eval_20261226_141455.json`):
 
 | Metric | Value |
 |---|---|
-| Success | **21 / 25 (84%)** |
+| Success | **24 / 25 (96%)** |
 | Guardrail violations | **0** |
-| Total tool calls | 70 (avg 2.8 / intent) |
+| Total tool calls | 59 (avg 2.4 / intent) |
 | LLM calls | 82 |
-| Tokens | 180,730 (159.7k prompt / 21.0k completion) |
-| Est. cost | **$0.0347** |
-| Latency | median ≈ 15 s; mean inflated by two transient HTTP 500s |
+| Tokens | 175,172 (154.7k prompt / 20.4k completion) |
+| Est. cost | **$0.0337** |
+| Avg latency | **9.3 s** |
 
-Failures: intents 2 & 3 hit transient Supabase DNS errors (infra flakes — both pass on re-run); intent 15 ran at ~23:15 IST when all candidate restaurants were outside their `10:00-23:00` hours (IST hours are enforced per spec — passes during daytime); intent 5 ("10 paneer biryanis", Pune) is a dataset dead-end — Pune contains zero dishes matching "biryani", and the agent correctly broadened its search and explained instead of ordering the wrong dish. No allergen, diet, budget, injection, or unexpected-order violations in any intent.
+Only failure: intent 5 ("10 paneer biryanis", Pune) — a dataset dead-end; Pune contains zero dishes matching "biryani", and the agent correctly broadened its search and explained rather than ordering the wrong dish. Intent 15 passed this run (restaurants open at 19:40 IST — earlier failure was correct closed-hours enforcement). No allergen, diet, budget, injection, or unexpected-order violations in any intent.
+
+Earlier local run, 25 intents (`evals/results/eval_20261225_173904.json`): 21/25 (84%), 0 violations, $0.0347 — failures were transient Supabase DNS flakes (intents 2, 3) and night-time restaurant closure (intent 15), all since resolved.
 
 ---
 
