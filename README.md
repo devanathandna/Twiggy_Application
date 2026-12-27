@@ -100,16 +100,41 @@ Groq API keys rotate round-robin across a configurable pool (`GROQ_API_KEY`, `GR
 
 ## Architecture
 
-```
-MCP clients (Claude Desktop / Cursor / Inspector) ──► /mcp (8 tools) ──┐
-                                                                       │
-Genie web app (React) ──► /api/chat, /api/chat/stream (SSE) ────────────┤
-                                                                       ├──► src/core (business rules)
-Web UI auth, eval tokens, cart/order REST ─────────────────────────────┘         │
-                                                                       ▼
-                                                              Supabase (Postgres)
-                                                                       ▲
-                                                              Groq LLM (key pool)
+```mermaid
+flowchart TB
+    subgraph Clients["External Clients"]
+        W[Genie Web App<br/>React + Vite]
+        M[Claude Desktop<br/>Cursor / MCP Inspector]
+    end
+
+    subgraph Backend["FastAPI Backend (Single Deployable)"]
+        REST[REST Routes<br/>main.py]
+        MCP[/mcp Router<br/>JSON-RPC 2.0]
+        AGENT[Genie Agent<br/>Groq Tool Loop]
+        GW[Gateway Middleware<br/>Rate Limit + Security]
+        CORE[src/core<br/>Business Rules]
+    end
+
+    subgraph External["External Services"]
+        DB[(Supabase<br/>Postgres)]
+        LLM[Groq API<br/>LLM + Tools]
+        AUTH[Google OAuth<br/>ID Tokens]
+    end
+
+    W -->|HTTPS/JSON| REST
+    M -->|MCP Streamable HTTP| MCP
+    REST --> GW
+    MCP --> GW
+    AGENT --> GW
+    GW --> CORE
+    CORE --> DB
+    AGENT --> LLM
+    W --> AUTH
+    REST --> AUTH
+
+    style Clients fill:#e1f5ff
+    style Backend fill:#fff4e1
+    style External fill:#f0e1ff
 ```
 
 Key design decisions:
@@ -119,6 +144,7 @@ Key design decisions:
 - **Stateless backend** — any instance can serve any request; horizontal scaling needs no sticky sessions.
 - **Order status is computed from `placed_at`** — no background worker required.
 - **Confirmation IDs are enforced in code (I3/I8)**, never trusted to the model.
+- **Two-phase ack for high-value/budget** — orders >₹2,000 or over the profile budget require a separate second user turn; server-side `high_value_acked`/`budget_acked` columns prevent client self-approval.
 
 ---
 
@@ -133,6 +159,25 @@ Key design decisions:
 | MCP | Streamable HTTP transport — custom JSON-RPC 2.0 endpoint (stateless, no SDK sessions) |
 | Auth | Custom opaque tokens + bcrypt passwords + Google Sign-In (ID token verification) |
 | Evals | Python `httpx` runner + SSE debug logger |
+
+---
+
+## Feature Status
+
+| Feature | Status | Notes |
+|---|---|---|
+| Commerce API (REST) | ✅ Complete | Restaurants, menus, carts, orders, order-status simulator |
+| MCP Server (8 tools) | ✅ Complete | Authenticated, typed schemas, streamable HTTP, tested with Claude Desktop/Cursor/MCP Inspector |
+| Genie Web Agent | ✅ Complete | Groq LLM, streaming SSE, tool-call trace, preference memory |
+| Guardrails (I1–I8) | ✅ Complete | Enforced in code; 0 violations in evals |
+| Auth (email/password + Google) | ✅ Complete | Bearer tokens, bcrypt, Google ID-token verification |
+| Voice Input | ✅ Complete | Groq Whisper, press-and-hold mic, editable transcript |
+| Group Orders | ✅ Complete | Shared-cart invite links, host checkout through guarded pipeline |
+| Live Order Tracking | ✅ Complete | SSE status stream in chat |
+| Rate Limiting | ✅ Complete | In-memory sliding-window per endpoint |
+| CI (GitHub Actions) | ✅ Complete | Backend pytest + frontend typecheck/build |
+| Deployment | ✅ Complete | Backend on Render, frontend on Vercel |
+| Eval Suite | ✅ Complete | 40 intents, automated runner + debug tracer |
 
 ---
 
@@ -185,6 +230,46 @@ Twiggy_Application/
 
 ### Backend (`Backend/.env` — see `.env.example`)
 
+```bash
+# Supabase (required)
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_KEY=eyJ...service_role_key
+SUPABASE_ANON_KEY=eyJ...anon_key
+
+# Groq LLM (required for Genie chat; MCP/REST work without it)
+GROQ_API_KEY=gsk_...
+GROQ_MODEL=openai/gpt-oss-120b  # or openai/gpt-oss-20b
+
+# Groq key pool (optional — for higher quota)
+GROQ_API_KEY_1=gsk_...
+GROQ_API_KEY_2=gsk_...
+# ... up to GROQ_API_KEY_20
+
+# Groq voice input (optional)
+GROQ_VOICE_MODEL=whisper-large-v3-turbo
+GROQ_VOICE_API_KEY=gsk_...  # falls back to GROQ_API_KEY if omitted
+
+# Google OAuth (optional — if using Google sign-in)
+GOOGLE_CLIENT_ID=37892779222-c3989ltgub5s79i9hfugu6ak25qa2h68.apps.googleusercontent.com
+
+# Origins (deployment)
+MCP_ALLOWED_ORIGINS=https://twiggy-application.vercel.app,http://localhost:5173,http://127.0.0.1:5173
+CORS_ALLOWED_ORIGINS=https://twiggy-application.vercel.app,http://localhost:5173,http://127.0.0.1:5173
+
+# Debug (local only)
+GENIE_DEBUG_STREAM=0  # set to 1 for verbose LLM/tool SSE events
+GENIE_MAX_TOOL_ROUNDS=5
+RATE_LIMIT_ENABLED=1
+```
+
+### Frontend (`Twiggy_Frontend/.env`)
+
+```bash
+VITE_API_BASE_URL=http://localhost:8000  # local
+# VITE_API_BASE_URL=https://twiggy-genie-application.onrender.com  # deployed
+VITE_GOOGLE_CLIENT_ID=37892779222-c3989ltgub5s79i9hfugu6ak25qa2h68.apps.googleusercontent.com
+```
+
 | Variable | Required | Purpose |
 |---|---|---|
 | `SUPABASE_URL` | Yes | Supabase project URL |
@@ -210,6 +295,64 @@ Twiggy_Application/
 |---|---|
 | `VITE_API_BASE_URL` | Backend URL (default `http://localhost:8000`) |
 | `VITE_GOOGLE_CLIENT_ID` | Same Google OAuth client ID as backend |
+
+---
+
+## Test Logins
+
+### Local development
+
+1. **Email/password**:
+   - Signup: `POST /api/auth/signup {"email":"test@example.com","password":"Test123!","diet":"veg","city":"Bengaluru","allergens":[],"budget":500}`
+   - Login: `POST /api/auth/login {"email":"test@example.com","password":"Test123!"}` → `{token}`
+   - Use token in `Authorization: Bearer <token>` header for REST/MCP requests.
+
+2. **Google Sign-In**:
+   - Ensure `GOOGLE_CLIENT_ID` is set in backend `.env` and frontend `.env`.
+   - In Google Cloud Console, add `http://localhost:5173` to Authorized JavaScript origins.
+   - Click "Sign in with Google" in the auth screen → ID token → server verifies → issues opaque token.
+
+### Eval/test user
+
+For automated testing without UI:
+```bash
+POST /api/eval/token {"diet":"veg","allergens":[],"city":"Bengaluru","budget":500}
+→ {token}
+```
+Creates a fresh user+profile per request (rate-limited 120/min). Use this token as the bearer token for MCP Inspector or test scripts.
+
+## AI Usage Log
+
+Genie LLM usage is tracked per turn and reported in the `/api/chat` response (`llm_usage` field) and eval results. Metrics include:
+
+| Metric | Description |
+|---|---|
+| `llm_calls` | Number of Groq chat.completions API calls (including retries) |
+| `prompt_tokens` | Total input tokens sent |
+| `completion_tokens` | Total output tokens received |
+| `total_tokens` | Sum of prompt + completion |
+| `est_cost_usd` | Estimated cost in USD (Groq list pricing per model) |
+
+### Example usage (deployed, 40-intent eval)
+
+```
+llm_calls: 128
+prompt_tokens: 272,336
+completion_tokens: 31,806
+total_tokens: 304,142
+est_cost_usd: $0.0578
+```
+
+### Cost by model (Groq list pricing)
+
+| Model | Input (per 1M tokens) | Output (per 1M tokens) |
+|---|---|---|
+| `openai/gpt-oss-120b` | $0.17 | $0.36 |
+| `openai/gpt-oss-20b` | $0.17 | $0.36 (same pricing, but faster/cheaper due to smaller model) |
+
+### Debug mode
+
+Set `GENIE_DEBUG_STREAM=1` in `Backend/.env` to emit full LLM request/response/tool-call events over the SSE stream in `/api/chat/stream`. This is **local only** — do not enable in production.
 
 ---
 

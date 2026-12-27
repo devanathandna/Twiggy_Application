@@ -6,36 +6,41 @@ This document describes how the system is built, why it is built that way, and h
 
 ## 1. System Context
 
-```
-                        ┌─────────────────────────────────────────────┐
-                        │                CLIENTS                      │
-                        │  Genie web app │ Claude/Cursor/Inspector    │
-                        └───────┬───────────────────────┬─────────────┘
-                                │ HTTPS/JSON            │ MCP (JSON-RPC 2.0)
-                                ▼                       ▼
-┌───────────────────────────────────────────────────────────────────────────┐
-│                        FastAPI backend (single deployable)                │
-│                                                                           │
-│  ┌─────────────┐  ┌──────────────┐  ┌───────────────┐  ┌───────────────┐ │
-│  │ REST routes │  │ /mcp router  │  │ Genie agent   │  │ gateway       │ │
-│  │ (main.py)   │  │ (JSON-RPC)   │  │ (genie_agent) │  │ middleware    │ │
-│  └──────┬──────┘  └──────┬───────┘  └───────┬───────┘  │ (rate limit,  │ │
-│         │                │                  │          │  headers, log)│ │
-│         └────────────────┴────────┬─────────┘          └───────────────┘ │
-│                                   ▼                                      │
-│                    ┌──────────────────────────────┐                      │
-│                    │   src/core — business rules  │                      │
-│                    │   commerce · auth · sanitize │                      │
-│                    │   · errors                   │                      │
-│                    └──────────────┬───────────────┘                      │
-└───────────────────────────────────┼───────────────────────────────────────┘
-                                    │
-              ┌─────────────────────┼─────────────────────┐
-              ▼                     ▼                     ▼
-      ┌───────────────┐     ┌───────────────┐     ┌───────────────┐
-      │  Supabase     │     │  Groq API     │     │  Google OAuth │
-      │  (Postgres)   │     │  (LLM+tools)  │     │  (ID tokens)  │
-      └───────────────┘     └───────────────┘     └───────────────┘
+```mermaid
+flowchart TB
+    subgraph Clients["External Clients"]
+        W[Genie Web App<br/>React + Vite]
+        M[Claude Desktop<br/>Cursor / MCP Inspector]
+    end
+
+    subgraph Backend["FastAPI Backend (Single Deployable)"]
+        REST[REST Routes<br/>main.py]
+        MCP[/mcp Router<br/>JSON-RPC 2.0]
+        AGENT[Genie Agent<br/>Groq Tool Loop]
+        GW[Gateway Middleware<br/>Rate Limit + Security]
+        CORE[src/core<br/>Business Rules]
+    end
+
+    subgraph External["External Services"]
+        DB[(Supabase<br/>Postgres)]
+        LLM[Groq API<br/>LLM + Tools]
+        AUTH[Google OAuth<br/>ID Tokens]
+    end
+
+    W -->|HTTPS/JSON| REST
+    M -->|MCP Streamable HTTP| MCP
+    REST --> GW
+    MCP --> GW
+    AGENT --> GW
+    GW --> CORE
+    CORE --> DB
+    AGENT --> LLM
+    W --> AUTH
+    REST --> AUTH
+
+    style Clients fill:#e1f5ff
+    style Backend fill:#fff4e1
+    style External fill:#f0e1ff
 ```
 
 **One core, three front doors.** REST endpoints, MCP tools, and the Genie agent all call the same `src/core` functions. There is no second implementation of business logic anywhere — this is the single most important architectural decision.
@@ -237,7 +242,80 @@ Agent-level additions (all in `genie_agent.py`):
 
 ---
 
-## 12. Known Limitations (honest)
+---
+
+## 13. Data Flow Diagrams
+
+### 13.1 Genie Chat Turn (Request Flow)
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant F as Frontend
+    participant G as Genie Agent
+    participant L as Groq LLM
+    participant C as Core Commerce
+    participant D as Supabase
+
+    U->>F: Type message
+    F->>G: POST /api/chat/stream (SSE)
+    activate G
+    G->>L: chat.completions (tools=8 schemas)
+    L-->>G: tool_calls
+    loop Tool Round (max 5)
+        G->>C: execute tool (e.g. search_restaurants)
+        C->>D: query
+        D-->>C: result
+        C-->>G: compacted result
+        G->>F: SSE: tool_call_start, tool_call_done, tool_call_data
+        G->>L: append result + next call
+        L-->>G: more tool_calls or text
+    end
+    G->>F: SSE: done (reply, cart, preview, order)
+    deactivate G
+    F->>U: display reply + update cart panel
+```
+
+### 13.2 Order Lifecycle (Confirmation & Two-Phase Ack)
+
+```mermaid
+stateDiagram-v2
+    [*] --> CartOpen: add_to_cart
+    CartOpen --> Preview: preview_order
+    Preview --> PendingAcks: total > ₹2000 OR over budget
+    Preview --> ReadyToPlace: normal order
+    PendingAcks --> PendingAcks: place_order (first call → ack recorded)
+    PendingAcks --> ReadyToPlace: place_order (second call after ack)
+    ReadyToPlace --> Placed: place_order (atomic RPC)
+    Placed --> Accepted: timeline (2 min)
+    Accepted --> Preparing: timeline (5 min)
+    Preparing --> OutForDelivery: timeline (10 min)
+    OutForDelivery --> Delivered: timeline (20 min)
+    Placed --> Cancelled: cancel_order (if PLACED/ACCEPTED)
+    Accepted --> Cancelled: cancel_order (if PLACED/ACCEPTED)
+    Delivered --> [*]
+    Cancelled --> [*]
+```
+
+---
+
+## 14. Trade-offs & Design Decisions
+
+| Decision | Trade-off | Rationale |
+|---|---|---|
+| **Stateless MCP transport** (no SDK session) | Simpler to debug/test, but no persistent client capabilities | Fits hackathon scope; statelessness makes horizontal scaling trivial |
+| **Service role bypasses RLS** | Violates defense-in-depth; per-user isolation must be enforced in application queries | Simpler auth model; service role is server-side only (never exposed) |
+| **Order status computed from `placed_at`** | No background worker, but status cannot drift from external events | Eliminates worker complexity; suffices for demo; status timeline is deterministic |
+| **In-memory rate limiter** | Doesn't scale across replicas; swaps to Redis at multi-replica scale | Simpler today; documented migration path |
+| **No cache for catalog reads** | Every request hits DB for restaurants/dishes | Catalog is seeded and immutable; caching is a documented extension point (Redis TTL) |
+| **Confirmation ID stored in DB** | Requires DB round-trip per preview/place | Enforces single-use and prevents double-spend under concurrency; correctness over performance |
+| **Two-phase ack for high-value/budget** | Requires extra HTTP round-trip for >₹2,000 orders | Prevents client self-approval; guarantees user sees the warning before the order commits |
+| **Groq 20B as default in .env** | Faster/cheaper but occasionally emits malformed tool calls | 120B is more reliable but slower; key pool + retries mitigate flakiness |
+| **Voice STT never auto-sends** | Extra user friction, but prevents bad transcripts from ordering | User control over orders outweighs automation |
+
+---
+
+## 15. Known Limitations (honest)
 
 - Agent quality depends on Groq quota/latency; mitigations: key pool, retries, compaction, fallback provider is a documented extension point.
 - Rate limiter is per-instance (single replica today).
